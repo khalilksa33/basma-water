@@ -46,18 +46,36 @@ python3 tools/extract_excel.py workbook.xlsx private/import.json   # needs openp
 Then upload `import.json` in the app (المستخدمون ← استيراد بيانات الإكسل), or run
 `npm run import -- private/import.json`. Re-running never duplicates anything.
 
-## Deploy to a VPS (Ubuntu + Docker)
+## Deploy
 
-`deploy/install.sh` installs or updates the app on a server that may already host other sites:
+### CI and image
+
+Every push to `main` runs the API tests against MongoDB 7 in GitHub Actions and, if they pass,
+publishes `ghcr.io/khalilksa33/basma-water:latest` (and `:sha-<commit>`).
+Make the package public once (GitHub → Packages → basma-water → Package settings → Change visibility),
+or pass `GHCR_TOKEN` (a `read:packages` token) to the deploy script.
+
+### Kubernetes (production: single-node kubeadm cluster)
+
+On the control-plane node:
 
 ```bash
-curl -fsSL <url>/install.sh | sudo DOMAIN=basmawater.net CERT_EMAIL=you@example.com bash
+curl -fsSL https://raw.githubusercontent.com/khalilksa33/basma-water/main/deploy/k8s/deploy.sh | sudo bash
 ```
 
-It installs Docker if needed, builds the image, starts MongoDB (not exposed on any host port),
-runs the test suite against a throwaway database, starts the app on `127.0.0.1:3100`, adds one
-nginx site for `DOMAIN` (only after `nginx -t` passes; other sites are untouched), gets a
-Let's Encrypt certificate and asks for the first admin account. Rerun it to update.
+Everything goes into the `basma` namespace: MongoDB as a StatefulSet (single-node replica set, no
+external exposure), the app as a Deployment, and an Ingress for `basmawater.net` and `www.` on the
+cluster's existing IngressClass, with a cert-manager certificate when a ClusterIssuer exists. The
+script reads the cluster to pick the IngressClass, StorageClass and ClusterIssuer (override with
+`INGRESS_CLASS=`, `STORAGE_CLASS=`, `CLUSTER_ISSUER=`); with no default StorageClass it creates a
+local volume at `/var/lib/basma-water/mongo`. It refuses to take over a host another Ingress serves,
+runs the test suite as a Job against a throwaway database before rolling out, and asks for the first
+admin account. Rerun it after each push to update.
+
+### Plain Docker server
+
+`deploy/install.sh` does the same with Docker Compose and host nginx — only for servers that are
+not Kubernetes nodes (it refuses to run on one).
 
 ## Roadmap
 

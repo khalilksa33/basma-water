@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# Basma Water — install or update on an Ubuntu VPS that may already host other sites.
+# Basma Water — Docker Compose install for a PLAIN Ubuntu server.
+# !! Do NOT run this on a Kubernetes node: installing Docker can replace the containerd the cluster uses.
+# !! For Kubernetes use deploy/k8s/deploy.sh instead.
 #
 #   curl -fsSL <url>/install.sh | sudo DOMAIN=example.com bash
 #
@@ -28,6 +30,9 @@ die()  { printf '\033[1;31mxx %s\033[0m\n' "$*" >&2; exit 1; }
 trap 'die "failed at line $LINENO — nothing else was changed after this point"' ERR
 
 [ "$(id -u)" -eq 0 ] || die "run as root (sudo)"
+if command -v kubelet >/dev/null 2>&1 || [ -f /etc/kubernetes/admin.conf ]; then
+  die "this is a Kubernetes node — use deploy/k8s/deploy.sh instead"
+fi
 . /etc/os-release
 [ "${ID:-}" = "ubuntu" ] || [ "${ID:-}" = "debian" ] || warn "tested on Ubuntu; this is ${PRETTY_NAME:-unknown}"
 grep -Eq '^[A-Za-z0-9.-]+\.[A-Za-z]{2,}$' <<<"$DOMAIN" || die "DOMAIN looks wrong: '$DOMAIN'"

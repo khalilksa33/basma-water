@@ -12,6 +12,9 @@ function secret() {
   return s || 'dev-only-secret-change-me';
 }
 
+/** HTTPS=false when the site is served over plain HTTP (no certificate yet). */
+export const httpsOnly = () => (process.env.HTTPS ? process.env.HTTPS === 'true' : process.env.NODE_ENV === 'production');
+
 export const hashPassword = (pw) => bcrypt.hash(pw, 10);
 export const checkPassword = (pw, hash) => bcrypt.compare(pw, hash);
 
@@ -20,7 +23,7 @@ export function setSession(res, user) {
   res.cookie(COOKIE, token, {
     httpOnly: true,
     sameSite: 'lax',
-    secure: process.env.COOKIE_SECURE ? process.env.COOKIE_SECURE === 'true' : process.env.NODE_ENV === 'production',
+    secure: httpsOnly(),
     maxAge: 30 * 24 * 3600 * 1000,
   });
 }

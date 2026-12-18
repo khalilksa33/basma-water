@@ -5,7 +5,7 @@ import mongoose from 'mongoose';
 import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { loadUser } from './auth.js';
+import { loadUser, httpsOnly } from './auth.js';
 import { apiRouter } from './api.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -15,13 +15,14 @@ export function createApp() {
   app.set('trust proxy', 1);
   app.disable('x-powered-by');
   app.use(helmet({
+    strictTransportSecurity: httpsOnly(),
     contentSecurityPolicy: {
       directives: {
         defaultSrc: ["'self'"],
         imgSrc: ["'self'", 'data:'],
         styleSrc: ["'self'", "'unsafe-inline'"],
         connectSrc: ["'self'"],
-        upgradeInsecureRequests: process.env.NODE_ENV === 'production' ? [] : null,
+        upgradeInsecureRequests: httpsOnly() ? [] : null,
       },
     },
   }));
