@@ -1,0 +1,88 @@
+import { StrictMode } from 'react';
+import { createRoot } from 'react-dom/client';
+import { BrowserRouter, Navigate, NavLink, Outlet, Route, Routes, useNavigate } from 'react-router-dom';
+import { AuthProvider, Loading, api, useAuth } from './lib.jsx';
+import './styles.css';
+import PublicOrder from './pages/PublicOrder.jsx';
+import Login from './pages/Login.jsx';
+import Dashboard from './pages/Dashboard.jsx';
+import { OrdersList, NewOrder, OrderDetail } from './pages/Orders.jsx';
+import { CustomersList, CustomerDetail, Debts } from './pages/Customers.jsx';
+import { Products, Purchases, Expenses, Cash, Users, Reports } from './pages/Admin.jsx';
+import { DriverHome, DriverDelivery, DriverCash } from './pages/Driver.jsx';
+
+function RequireRole({ role }) {
+  const { user } = useAuth();
+  if (user === undefined) return <Loading />;
+  if (!user) return <Navigate to="/login" replace />;
+  if (role === 'admin' && user.role !== 'admin') return <Navigate to="/driver" replace />;
+  return <Outlet />;
+}
+
+function Shell({ links }) {
+  const { user, setUser } = useAuth();
+  const nav = useNavigate();
+  const logout = async () => { await api('POST', '/auth/logout'); setUser(null); nav('/login'); };
+  return (
+    <div className="shell">
+      <header className="topbar">
+        <strong className="brand">💧 بسمة</strong>
+        <span className="muted small">{user?.name}</span>
+        <button className="link" onClick={logout}>خروج</button>
+      </header>
+      <nav className="tabs">
+        {links.map(([to, label]) => <NavLink key={to} to={to} end={to.split('/').length <= 2}>{label}</NavLink>)}
+      </nav>
+      <main className="content"><Outlet /></main>
+    </div>
+  );
+}
+
+const adminLinks = [
+  ['/admin', 'الرئيسية'], ['/admin/orders', 'الطلبات'], ['/admin/customers', 'العملاء'], ['/admin/debts', 'الآجل'],
+  ['/admin/cash', 'الكاش'], ['/admin/products', 'المخزون'], ['/admin/purchases', 'المشتريات'],
+  ['/admin/expenses', 'المصروفات'], ['/admin/reports', 'التقارير'], ['/admin/users', 'المستخدمون'],
+];
+const driverLinks = [['/driver', 'توصيلاتي'], ['/driver/cash', 'الكاش معي']];
+
+function App() {
+  return (
+    <Routes>
+      <Route path="/" element={<PublicOrder />} />
+      <Route path="/login" element={<Login />} />
+      <Route element={<RequireRole role="admin" />}>
+        <Route path="/admin" element={<Shell links={adminLinks} />}>
+          <Route index element={<Dashboard />} />
+          <Route path="orders" element={<OrdersList />} />
+          <Route path="orders/new" element={<NewOrder />} />
+          <Route path="orders/:id" element={<OrderDetail />} />
+          <Route path="customers" element={<CustomersList />} />
+          <Route path="customers/:id" element={<CustomerDetail />} />
+          <Route path="debts" element={<Debts />} />
+          <Route path="cash" element={<Cash />} />
+          <Route path="products" element={<Products />} />
+          <Route path="purchases" element={<Purchases />} />
+          <Route path="expenses" element={<Expenses />} />
+          <Route path="reports" element={<Reports />} />
+          <Route path="users" element={<Users />} />
+        </Route>
+      </Route>
+      <Route element={<RequireRole role="driver" />}>
+        <Route path="/driver" element={<Shell links={driverLinks} />}>
+          <Route index element={<DriverHome />} />
+          <Route path="orders/:id" element={<DriverDelivery />} />
+          <Route path="cash" element={<DriverCash />} />
+        </Route>
+      </Route>
+      <Route path="*" element={<Navigate to="/" replace />} />
+    </Routes>
+  );
+}
+
+createRoot(document.getElementById('root')).render(
+  <StrictMode>
+    <BrowserRouter>
+      <AuthProvider><App /></AuthProvider>
+    </BrowserRouter>
+  </StrictMode>,
+);

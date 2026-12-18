@@ -1,0 +1,2 @@
+{ "name": "مياه بسمة", "short_name": "بسمة", "start_url": "/driver", "display": "standalone", "dir": "rtl", "lang": "ar",
+  "background_color": "#f4f7fb", "theme_color": "#0b5cab", "icons": [{ "src": "/favicon.svg", "sizes": "any", "type": "image/svg+xml" }] }

@@ -1,0 +1,11 @@
+node_modules/
+client/dist/
+data/
+private/
+*.sqlite
+*.xlsx
+*.xls
+.env
+.env.*
+!.env.example
+.DS_Store

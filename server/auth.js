@@ -1,0 +1,50 @@
+import jwt from 'jsonwebtoken';
+import bcrypt from 'bcryptjs';
+import { HttpError } from './util.js';
+
+const COOKIE = 'basma_session';
+
+function secret() {
+  const s = process.env.JWT_SECRET;
+  if (!s && process.env.NODE_ENV === 'production') throw new Error('JWT_SECRET is required in production');
+  return s || 'dev-only-secret-change-me';
+}
+
+export const hashPassword = (pw) => bcrypt.hash(pw, 10);
+export const checkPassword = (pw, hash) => bcrypt.compare(pw, hash);
+
+export function setSession(res, user) {
+  const token = jwt.sign({ id: user.id, role: user.role }, secret(), { expiresIn: '30d' });
+  res.cookie(COOKIE, token, {
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: process.env.NODE_ENV === 'production',
+    maxAge: 30 * 24 * 3600 * 1000,
+  });
+}
+
+export function clearSession(res) {
+  res.clearCookie(COOKIE);
+}
+
+export function loadUser(db) {
+  return async (req, _res, next) => {
+    const token = req.cookies?.[COOKIE];
+    if (token) {
+      try {
+        const { id } = jwt.verify(token, secret());
+        const u = await db('users').where({ id, active: true }).first('id', 'name', 'phone', 'role');
+        if (u) req.user = u;
+      } catch { /* invalid or expired token: treat as signed out */ }
+    }
+    next();
+  };
+}
+
+export const requireUser = (req, _res, next) => (req.user ? next() : next(new HttpError(401, 'سجّل الدخول أولًا')));
+
+export const requireAdmin = (req, _res, next) => {
+  if (!req.user) return next(new HttpError(401, 'سجّل الدخول أولًا'));
+  if (req.user.role !== 'admin') return next(new HttpError(403, 'هذه الصفحة للإدارة فقط'));
+  next();
+};
