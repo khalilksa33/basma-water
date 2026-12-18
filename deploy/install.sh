@@ -13,8 +13,8 @@
 #   * stops without changing the web server if something other than nginx owns port 80
 set -Eeuo pipefail
 
-SRC_URL="${SRC_URL:-__SRC_URL__}"        # a .tgz, or a base URL holding src.b64.1, src.b64.2 … (see SRC_PARTS)
-SRC_PARTS="${SRC_PARTS:-__SRC_PARTS__}"  # number of base64 parts; empty or __ = plain .tgz at SRC_URL
+SRC_URL="${SRC_URL:-__SRC_URL__}"        # a .tgz, or a base URL holding bundle.part.1 … bundle.part.N
+SRC_PARTS="${SRC_PARTS:-__SRC_PARTS__}"  # N for a text bundle; empty = plain .tgz at SRC_URL
 SRC_SHA256="${SRC_SHA256:-__SRC_SHA256__}"
 APP_DIR="${APP_DIR:-/opt/basma-water}"
 APP_PORT="${APP_PORT:-3100}"
@@ -53,17 +53,23 @@ fi
 say "Downloading the app"
 TMP="$(mktemp -d)"
 if [ -n "$SRC_PARTS" ] && [ "${SRC_PARTS#__}" = "$SRC_PARTS" ]; then
-  : > "$TMP/src.b64"
-  for n in $(seq 1 "$SRC_PARTS"); do curl -fsSL "$SRC_URL/src.b64.$n" >> "$TMP/src.b64"; done
-  tr -d '\r\n ' < "$TMP/src.b64" | base64 -d > "$TMP/src.tgz"
+  : > "$TMP/bundle.sh"
+  for n in $(seq 1 "$SRC_PARTS"); do curl -fsSL "$SRC_URL/bundle.part.$n" >> "$TMP/bundle.sh"; done
+  if [ -n "$SRC_SHA256" ] && [ "${SRC_SHA256#__}" = "$SRC_SHA256" ]; then
+    echo "$SRC_SHA256  $TMP/bundle.sh" | sha256sum -c - >/dev/null || die "download checksum mismatch"
+  fi
+  mkdir -p "$TMP/basma-water"
+  (cd "$TMP/basma-water" && bash "$TMP/bundle.sh")
+  rm -f "$TMP/bundle.sh"
 else
   curl -fsSL "$SRC_URL" -o "$TMP/src.tgz"
-fi
-if [ -n "$SRC_SHA256" ] && [ "${SRC_SHA256#__}" = "$SRC_SHA256" ]; then
-  echo "$SRC_SHA256  $TMP/src.tgz" | sha256sum -c - >/dev/null || die "download checksum mismatch"
+  if [ -n "$SRC_SHA256" ] && [ "${SRC_SHA256#__}" = "$SRC_SHA256" ]; then
+    echo "$SRC_SHA256  $TMP/src.tgz" | sha256sum -c - >/dev/null || die "download checksum mismatch"
+  fi
+  tar -xzf "$TMP/src.tgz" -C "$TMP"
+  rm -f "$TMP/src.tgz"
 fi
 mkdir -p "$APP_DIR"
-tar -xzf "$TMP/src.tgz" -C "$TMP"
 SRC_DIR="$(find "$TMP" -mindepth 1 -maxdepth 1 -type d | head -1)"
 [ -f "$SRC_DIR/docker-compose.yml" ] || die "archive does not look like the Basma Water app"
 # replace code, keep .env
