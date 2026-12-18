@@ -13,7 +13,8 @@
 #   * stops without changing the web server if something other than nginx owns port 80
 set -Eeuo pipefail
 
-SRC_URL="${SRC_URL:-__SRC_URL__}"
+SRC_URL="${SRC_URL:-__SRC_URL__}"        # a .tgz, or a base URL holding src.b64.1, src.b64.2 … (see SRC_PARTS)
+SRC_PARTS="${SRC_PARTS:-__SRC_PARTS__}"  # number of base64 parts; empty or __ = plain .tgz at SRC_URL
 SRC_SHA256="${SRC_SHA256:-__SRC_SHA256__}"
 APP_DIR="${APP_DIR:-/opt/basma-water}"
 APP_PORT="${APP_PORT:-3100}"
@@ -51,7 +52,13 @@ fi
 # ---------- 3. Code ----------
 say "Downloading the app"
 TMP="$(mktemp -d)"
-curl -fsSL "$SRC_URL" -o "$TMP/src.tgz"
+if [ -n "$SRC_PARTS" ] && [ "${SRC_PARTS#__}" = "$SRC_PARTS" ]; then
+  : > "$TMP/src.b64"
+  for n in $(seq 1 "$SRC_PARTS"); do curl -fsSL "$SRC_URL/src.b64.$n" >> "$TMP/src.b64"; done
+  tr -d '\r\n ' < "$TMP/src.b64" | base64 -d > "$TMP/src.tgz"
+else
+  curl -fsSL "$SRC_URL" -o "$TMP/src.tgz"
+fi
 if [ -n "$SRC_SHA256" ] && [ "${SRC_SHA256#__}" = "$SRC_SHA256" ]; then
   echo "$SRC_SHA256  $TMP/src.tgz" | sha256sum -c - >/dev/null || die "download checksum mismatch"
 fi
