@@ -3,7 +3,7 @@
 Goal: replace the Excel workbook (نظام المبيعات والمشتريات والمخزون) with one system for
 orders, customers, drivers, payments, debts and stock.
 
-Stack: Node.js + Express, Knex (MySQL in production, SQLite for local dev), React (Vite), Arabic RTL, mobile-first.
+Stack: MERN — MongoDB (Mongoose), Express, React (Vite), Node.js. Arabic RTL, mobile-first. Order items are embedded in the order document; `id` columns below are MongoDB ObjectIds.
 One Node app serves the API under `/api` and the React app for everything else.
 
 ## Phases
@@ -78,8 +78,8 @@ Stock on hand = sum of `stock_movements.qty`.
 | notes | text | |
 | created_by, created_at | | |
 
-### order_items
-`order_id`, `product_id`, `qty`, `unit_price`, `unit_cost` (snapshot for profit), `line_total`.
+### orders.items (embedded)
+`product`, `name`, `qty`, `unit_price`, `unit_cost` (snapshot for profit), `line_total`, `returnable`.
 
 ### payments
 | column | type | notes |
@@ -98,8 +98,8 @@ Stock on hand = sum of `stock_movements.qty`.
 `product_id`, `qty` (+in / −out), `type` (`opening` `purchase` `sale` `adjust`), `ref_id`, `created_at`.
 A delivered order writes `sale` rows; cancelling it reverses them.
 
-### purchases / purchase_items
-`supplier`, `date`, `total` / `product_id`, `qty`, `unit_cost`.
+### purchases
+`supplier`, `date`, `total`, `items[]` (embedded: `product`, `name`, `qty`, `unit_cost`).
 
 ### expenses
 `date`, `category`, `amount`, `note`, `created_by`.
@@ -131,7 +131,7 @@ key/value: credit thresholds (default 7 / 14 / 30 days), low-stock level (defaul
 
 ## Excel import
 
-`npm run import -- path/to/import.json` loads the JSON produced from the workbook:
+The admin import screen (or `npm run import -- path/to/import.json`) loads the JSON produced from the workbook:
 customers (codes kept), products with prices and unit costs, and every sales row as a delivered order
 from source `excel` with its payment (none recorded in the workbook, so all three show as debt).
 The import file holds real customer data and is **never committed** (`private/` is git-ignored).

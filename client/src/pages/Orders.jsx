@@ -94,7 +94,7 @@ export function NewOrder() {
 
   const [submit, busy, error] = useSubmit(async (e) => {
     e.preventDefault();
-    const items = Object.entries(lines).filter(([, q]) => Number(q) > 0).map(([product_id, qty]) => ({ product_id: Number(product_id), qty: Number(qty) }));
+    const items = Object.entries(lines).filter(([, q]) => Number(q) > 0).map(([product_id, qty]) => ({ product_id, qty: Number(qty) }));
     const r = await api('POST', '/orders', {
       ...(isNew ? { new_customer: nc } : { customer_id: customer?.id }), items, ...f, driver_id: f.driver_id || null,
     });

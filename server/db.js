@@ -1,31 +1,33 @@
-import knexLib from 'knex';
-import fs from 'node:fs';
-import path from 'node:path';
+import mongoose from 'mongoose';
+import { ensureSettings, User, Customer, Product, Order, Payment, StockMovement, Purchase, Expense, Setting } from './models.js';
 
-export function makeConfig(env = process.env) {
-  if (env.DB_CLIENT === 'mysql') {
-    return {
-      client: 'mysql2',
-      connection: {
-        host: env.DB_HOST || '127.0.0.1',
-        port: Number(env.DB_PORT || 3306),
-        user: env.DB_USER,
-        password: env.DB_PASSWORD,
-        database: env.DB_NAME,
-        charset: 'utf8mb4',
-        decimalNumbers: true,
-        dateStrings: true,
-      },
-      pool: { min: 0, max: 5 },
-    };
-  }
-  const file = env.SQLITE_FILE || path.resolve('data/dev.sqlite');
-  if (file !== ':memory:') fs.mkdirSync(path.dirname(file), { recursive: true });
-  return {
-    client: 'better-sqlite3',
-    connection: { filename: file },
-    useNullAsDefault: true,
-  };
+let txnSupported = false;
+
+export async function connect(url = process.env.MONGO_URL || 'mongodb://127.0.0.1:27017/basma') {
+  mongoose.set('strictQuery', true);
+  await mongoose.connect(url, { serverSelectionTimeoutMS: 15000 });
+  const hello = await mongoose.connection.db.admin().command({ hello: 1 });
+  // Multi-document transactions need a replica set (docker-compose runs a single-node one).
+  txnSupported = Boolean(hello.setName);
+  await Promise.all([User, Customer, Product, Order, Payment, StockMovement, Purchase, Expense, Setting].map((m) => m.init()));
+  await ensureSettings();
+  return mongoose.connection;
 }
 
-export const db = knexLib(makeConfig());
+export const disconnect = () => mongoose.disconnect();
+
+/**
+ * Run fn(session) in a transaction when the server supports it; otherwise run it directly
+ * (session = null). Pass `{ session }` to every query inside fn.
+ */
+export async function withTxn(fn) {
+  if (!txnSupported) return fn(null);
+  const session = await mongoose.startSession();
+  try {
+    let result;
+    await session.withTransaction(async () => { result = await fn(session); });
+    return result;
+  } finally {
+    await session.endSession();
+  }
+}

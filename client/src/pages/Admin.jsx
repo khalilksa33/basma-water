@@ -82,7 +82,7 @@ export function Purchases() {
   const [products] = useApi('/products');
   const [f, setF] = useState({ supplier: '', date: todayRiyadh(), note: '' });
   const [lines, setLines] = useState({});
-  const items = Object.entries(lines).filter(([, l]) => Number(l.qty) > 0).map(([product_id, l]) => ({ product_id: Number(product_id), qty: Number(l.qty), unit_cost: Number(l.unit_cost || 0) }));
+  const items = Object.entries(lines).filter(([, l]) => Number(l.qty) > 0).map(([product_id, l]) => ({ product_id, qty: Number(l.qty), unit_cost: Number(l.unit_cost || 0) }));
   const [submit, busy, err] = useSubmit(async (e) => {
     e.preventDefault();
     await api('POST', '/purchases', { ...f, items });
@@ -196,6 +196,10 @@ export function Cash() {
 }
 
 export function Users() {
+  return <div className="stack"><UsersPanel /><ImportExcel /></div>;
+}
+
+function UsersPanel() {
   const [rows, reload, error] = useApi('/users');
   const [f, setF] = useState({ name: '', phone: '', password: '', role: 'driver' });
   const [submit, busy, err] = useSubmit(async (e) => {
@@ -258,6 +262,33 @@ export function Reports() {
             </tbody>
           </table>
         </div>
+      )}
+    </div>
+  );
+}
+
+export function ImportExcel() {
+  const [result, setResult] = useState(null);
+  const [run, busy, error] = useSubmit(async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const data = JSON.parse(await file.text());
+    setResult(await api('POST', '/admin/import', data));
+    e.target.value = '';
+  });
+  return (
+    <div className="card form">
+      <h3>استيراد بيانات الإكسل</h3>
+      <p className="muted small">
+        اختر ملف import.json المستخرج من ملف الإكسل (العملاء، الأصناف، المبيعات). يمكن تكرار الاستيراد بأمان — لا تتكرر البيانات.
+      </p>
+      <input type="file" accept="application/json,.json" disabled={busy} onChange={run} />
+      <ErrorBox error={error} />
+      {result && (
+        <p className="alert ok">
+          تم: {result.customers} عميل جديد، {result.products} صنف جديد، {result.sales} عملية بيع
+          {result.skipped ? ` (تخطّي ${result.skipped} موجودة مسبقًا)` : ''}
+        </p>
       )}
     </div>
   );

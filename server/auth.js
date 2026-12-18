@@ -1,6 +1,8 @@
 import jwt from 'jsonwebtoken';
 import bcrypt from 'bcryptjs';
+import mongoose from 'mongoose';
 import { HttpError } from './util.js';
+import { User } from './models.js';
 
 const COOKIE = 'basma_session';
 
@@ -18,7 +20,7 @@ export function setSession(res, user) {
   res.cookie(COOKIE, token, {
     httpOnly: true,
     sameSite: 'lax',
-    secure: process.env.NODE_ENV === 'production',
+    secure: process.env.COOKIE_SECURE ? process.env.COOKIE_SECURE === 'true' : process.env.NODE_ENV === 'production',
     maxAge: 30 * 24 * 3600 * 1000,
   });
 }
@@ -27,18 +29,18 @@ export function clearSession(res) {
   res.clearCookie(COOKIE);
 }
 
-export function loadUser(db) {
-  return async (req, _res, next) => {
-    const token = req.cookies?.[COOKIE];
-    if (token) {
-      try {
-        const { id } = jwt.verify(token, secret());
-        const u = await db('users').where({ id, active: true }).first('id', 'name', 'phone', 'role');
-        if (u) req.user = u;
-      } catch { /* invalid or expired token: treat as signed out */ }
-    }
-    next();
-  };
+export async function loadUser(req, _res, next) {
+  const token = req.cookies?.[COOKIE];
+  if (token) {
+    try {
+      const { id } = jwt.verify(token, secret());
+      if (mongoose.isValidObjectId(id)) {
+        const u = await User.findOne({ _id: id, active: true }, 'name phone role').lean();
+        if (u) req.user = { id: String(u._id), name: u.name, phone: u.phone, role: u.role };
+      }
+    } catch { /* invalid or expired token: treat as signed out */ }
+  }
+  next();
 }
 
 export const requireUser = (req, _res, next) => (req.user ? next() : next(new HttpError(401, 'سجّل الدخول أولًا')));

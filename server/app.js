@@ -1,6 +1,7 @@
 import express from 'express';
 import helmet from 'helmet';
 import cookieParser from 'cookie-parser';
+import mongoose from 'mongoose';
 import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -9,7 +10,7 @@ import { apiRouter } from './api.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
-export function createApp(db) {
+export function createApp() {
   const app = express();
   app.set('trust proxy', 1);
   app.disable('x-powered-by');
@@ -20,15 +21,20 @@ export function createApp(db) {
         imgSrc: ["'self'", 'data:'],
         styleSrc: ["'self'", "'unsafe-inline'"],
         connectSrc: ["'self'"],
+        upgradeInsecureRequests: process.env.NODE_ENV === 'production' ? [] : null,
       },
     },
   }));
-  app.use(express.json({ limit: '200kb' }));
+  const smallJson = express.json({ limit: '200kb' });
+  app.use((req, res, next) => (req.path === '/api/admin/import' ? next() : smallJson(req, res, next)));
   app.use(cookieParser());
-  app.use(loadUser(db));
+  app.use((req, res, next) => loadUser(req, res, next).catch(next));
 
-  app.get('/api/health', (_req, res) => res.json({ ok: true }));
-  app.use('/api', apiRouter(db));
+  app.get('/api/health', (_req, res) => {
+    const ok = mongoose.connection.readyState === 1;
+    res.status(ok ? 200 : 503).json({ ok });
+  });
+  app.use('/api', apiRouter());
   app.use('/api', (_req, res) => res.status(404).json({ error: 'غير موجود' }));
 
   const dist = path.resolve(__dirname, '../client/dist');
@@ -39,9 +45,12 @@ export function createApp(db) {
 
   // eslint-disable-next-line no-unused-vars
   app.use((err, _req, res, _next) => {
-    const status = err.status || 500;
+    let status = err.status || err.statusCode || 500;
+    if (err.name === 'CastError') status = 400;
+    if (err.code === 11000) status = 409;
     if (status >= 500) console.error(err);
-    res.status(status).json({ error: status >= 500 ? 'حدث خطأ في الخادم' : err.message });
+    const msg = status >= 500 ? 'حدث خطأ في الخادم' : err.code === 11000 ? 'القيمة مستخدمة مسبقًا' : err.message;
+    res.status(status).json({ error: msg });
   });
   return app;
 }

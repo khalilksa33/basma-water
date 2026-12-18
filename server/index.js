@@ -1,9 +1,9 @@
 import 'dotenv/config';
-import { db } from './db.js';
-import { migrateLatest } from './schema.js';
+import { connect } from './db.js';
 import { createApp } from './app.js';
 
 const port = Number(process.env.PORT || 3000);
+const host = process.env.HOST || '0.0.0.0';
 
-await migrateLatest(db);
-createApp(db).listen(port, () => console.log(`Basma Water running on :${port}`));
+await connect();
+createApp().listen(port, host, () => console.log(`Basma Water running on ${host}:${port}`));

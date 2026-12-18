@@ -1,18 +1,27 @@
+// Integration tests against a real MongoDB.
+// Run with: TEST_MONGO_URL=mongodb://127.0.0.1:27017/basma_test npm test
+// The database named in TEST_MONGO_URL is DROPPED before and after the run — never point it at live data.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import knexLib from 'knex';
-import { makeConfig } from '../db.js';
-import { migrateLatest } from '../schema.js';
+import mongoose from 'mongoose';
+import { connect, disconnect } from '../db.js';
 import { createApp } from '../app.js';
 import { hashPassword } from '../auth.js';
 import { now } from '../util.js';
+import { User, Product, StockMovement, Customer, ensureSettings } from '../models.js';
 
-let db; let server; let base;
+const url = process.env.TEST_MONGO_URL;
+const skip = !url ? 'set TEST_MONGO_URL to run the integration tests' : false;
+if (url && !/test/i.test(new URL(url.replace(/^mongodb(\+srv)?:/, 'http:')).pathname)) {
+  throw new Error('TEST_MONGO_URL must name a database containing "test" — it is dropped by the tests');
+}
+
+let server; let base; const ids = {};
 
 function client() {
   let cookie = '';
-  return async (method, url, body) => {
-    const res = await fetch(base + url, {
+  return async (method, path, body) => {
+    const res = await fetch(base + path, {
       method, headers: { 'content-type': 'application/json', cookie }, body: body ? JSON.stringify(body) : undefined,
     });
     const set = res.headers.get('set-cookie');
@@ -23,24 +32,38 @@ function client() {
 }
 
 before(async () => {
-  db = knexLib(makeConfig({ SQLITE_FILE: ':memory:' }));
-  await migrateLatest(db);
-  await db('users').insert([
-    { name: 'Admin', phone: '0500000001', role: 'admin', password_hash: await hashPassword('admin-pass'), active: true, created_at: now() },
-    { name: 'Driver', phone: '0500000002', role: 'driver', password_hash: await hashPassword('driver-pass'), active: true, created_at: now() },
+  if (skip) return;
+  await connect(url);
+  await mongoose.connection.dropDatabase();
+  // dropping removes indexes: rebuild them (unique codes/phones matter for the tests) and the default settings
+  await Promise.all(Object.values(mongoose.models).map((m) => m.syncIndexes()));
+  await ensureSettings();
+  const [admin, driver] = await User.create([
+    { name: 'Admin', phone: '0500000001', role: 'admin', password_hash: await hashPassword('admin-pass'), created_at: now() },
+    { name: 'Driver', phone: '0500000002', role: 'driver', password_hash: await hashPassword('driver-pass'), created_at: now() },
   ]);
-  await db('products').insert([
-    { sku: 'P-001', name: 'مياه بسمة', unit_price: 6, unit_cost: 1.5, returnable: true, active: true },
-    { sku: 'P-003', name: 'كرتون', unit_price: 3.5, unit_cost: 2, returnable: false, active: true },
+  ids.driver = String(driver._id); ids.admin = String(admin._id);
+  const [water, carton] = await Product.create([
+    { sku: 'P-001', name: 'مياه بسمة', unit_price: 6, unit_cost: 1.5, returnable: true },
+    { sku: 'P-003', name: 'كرتون', unit_price: 3.5, unit_cost: 2, returnable: false },
   ]);
-  await db('stock_movements').insert({ product_id: 1, qty: 100, type: 'opening', created_at: now() });
-  server = createApp(db).listen(0);
+  ids.water = String(water._id); ids.carton = String(carton._id);
+  await StockMovement.create({ product: water._id, qty: 100, type: 'opening', created_at: now() });
+  server = createApp().listen(0);
   base = `http://127.0.0.1:${server.address().port}`;
 });
 
-after(async () => { server.close(); await db.destroy(); });
+after(async () => {
+  if (skip) return;
+  server?.close();
+  await mongoose.connection.dropDatabase();
+  await disconnect();
+});
 
-test('auth is required and drivers cannot reach admin routes', async () => {
+const round = (n) => Math.round(n * 100) / 100;
+const stockOf = async (a, pid) => (await a('GET', '/api/products')).data.find((p) => p.id === pid).stock;
+
+test('auth is required and drivers cannot reach admin routes', { skip }, async () => {
   const anon = client();
   assert.equal((await anon('GET', '/api/customers')).status, 401);
   const d = client();
@@ -48,17 +71,18 @@ test('auth is required and drivers cannot reach admin routes', async () => {
   assert.equal((await d('POST', '/api/auth/login', { phone: '+966500000002', password: 'driver-pass' })).status, 200);
   assert.equal((await d('GET', '/api/customers')).status, 403);
   assert.equal((await d('GET', '/api/dashboard')).status, 403);
+  assert.equal((await d('GET', '/api/orders/not-an-id')).status, 400);
 });
 
-test('order lifecycle: create, assign, deliver with cash, settle, balances and stock', async () => {
+test('order lifecycle: create, assign, deliver with cash, settle, balances and stock', { skip }, async () => {
   const a = client();
   await a('POST', '/api/auth/login', { phone: '0500000001', password: 'admin-pass' });
   const c = await a('POST', '/api/customers', { name: 'بيت', phone: '0551234567', district: 'علياء' });
   assert.equal(c.status, 201);
   assert.equal(c.data.code, 's1');
 
-  const o = await a('POST', '/api/orders', { customer_id: c.data.id, items: [{ product_id: 1, qty: 10 }, { product_id: 2, qty: 2 }], driver_id: 2 });
-  assert.equal(o.status, 201);
+  const o = await a('POST', '/api/orders', { customer_id: c.data.id, items: [{ product_id: ids.water, qty: 10 }, { product_id: ids.carton, qty: 2 }], driver_id: ids.driver });
+  assert.equal(o.status, 201, JSON.stringify(o.data));
   const detail = await a('GET', `/api/orders/${o.data.id}`);
   assert.equal(detail.data.total, 67);
   assert.equal(detail.data.status, 'assigned');
@@ -70,9 +94,9 @@ test('order lifecycle: create, assign, deliver with cash, settle, balances and s
   assert.equal(mine.data.length, 1);
 
   // driver delivers 8 gallons instead of 10, collects 3 empties, customer pays 40 cash
-  const it = detail.data.items.find((i) => i.product_id === 1);
+  const it = detail.data.items.find((i) => i.product_id === ids.water);
   const del = await d('POST', `/api/orders/${o.data.id}/deliver`, { qtys: { [it.id]: 8 }, empties_collected: 3, payment: { method: 'cash', amount: 40 } });
-  assert.equal(del.status, 200);
+  assert.equal(del.status, 200, JSON.stringify(del.data));
   assert.equal(del.data.total, 55);
   assert.equal((await d('POST', `/api/orders/${o.data.id}/deliver`, {})).status, 409);
 
@@ -80,44 +104,60 @@ test('order lifecycle: create, assign, deliver with cash, settle, balances and s
   assert.equal(cust.data.balance, 15);
   assert.equal(cust.data.empties_held, 5);
 
-  const cash = await d('GET', '/api/cash');
-  assert.equal(cash.data.length, 1);
+  assert.equal((await d('GET', '/api/cash')).data.length, 1);
   const dash = await a('GET', '/api/dashboard');
   assert.equal(dash.data.cash_with_drivers, 40);
   assert.equal(dash.data.total_debt, 15);
   assert.equal(dash.data.month.gross_profit, round(55 - (8 * 1.5 + 2 * 2)));
-  assert.equal(dash.data.products.find((p) => p.id === 1).stock, 92);
+  assert.equal(dash.data.products.find((p) => p.id === ids.water).stock, 92);
 
-  await a('POST', '/api/cash/settle', { driver_id: 2 });
+  await a('POST', '/api/cash/settle', { driver_id: ids.driver });
   assert.equal((await a('GET', '/api/dashboard')).data.cash_with_drivers, 0);
 
-  // later payment clears the debt
   await a('POST', '/api/payments', { customer_id: c.data.id, amount: 15, method: 'transfer' });
   assert.equal((await a('GET', `/api/customers/${c.data.id}`)).data.balance, 0);
+
+  const report = await a('GET', '/api/reports/daily');
+  assert.equal(report.data.rows.reduce((s, r) => s + r.sales, 0), 55);
 });
 
-test('drivers cannot deliver other drivers\' orders; cancelling reverses stock', async () => {
+test('drivers cannot deliver other drivers\' orders; cancelling reverses stock', { skip }, async () => {
   const a = client();
   await a('POST', '/api/auth/login', { phone: '0500000001', password: 'admin-pass' });
-  const o = await a('POST', '/api/orders', { new_customer: { name: 'جديد', phone: '0559999999' }, items: [{ product_id: 1, qty: 4 }] });
+  const o = await a('POST', '/api/orders', { new_customer: { name: 'جديد', phone: '0559999999' }, items: [{ product_id: ids.water, qty: 4 }] });
+  assert.equal(o.status, 201, JSON.stringify(o.data));
   const d = client();
   await d('POST', '/api/auth/login', { phone: '0500000002', password: 'driver-pass' });
   assert.equal((await d('POST', `/api/orders/${o.data.id}/deliver`, {})).status, 403);
-  await a('POST', `/api/orders/${o.data.id}/deliver`, {});
-  const before = (await a('GET', '/api/products')).data.find((p) => p.id === 1).stock;
+  assert.equal((await a('POST', `/api/orders/${o.data.id}/deliver`, {})).status, 200);
+  const before = await stockOf(a, ids.water);
   assert.equal((await a('POST', `/api/orders/${o.data.id}/cancel`)).status, 200);
-  const afterStock = (await a('GET', '/api/products')).data.find((p) => p.id === 1).stock;
-  assert.equal(afterStock, before + 4);
+  assert.equal(await stockOf(a, ids.water), before + 4);
 });
 
-test('public order form creates a web order and reuses customers by phone', async () => {
+test('public order form creates a web order and reuses customers by phone', { skip }, async () => {
   const p = client();
-  const r1 = await p('POST', '/api/public/order', { name: 'زائر', phone: '+966 55 123 4567', district: 'ملز', product_id: 1, qty: 3 });
-  assert.equal(r1.status, 201);
+  const r1 = await p('POST', '/api/public/order', { name: 'زائر', phone: '+966 55 123 4567', district: 'ملز', product_id: ids.water, qty: 3 });
+  assert.equal(r1.status, 201, JSON.stringify(r1.data));
   assert.equal(r1.data.total, 18);
-  const count = await db('customers').where({ phone: '0551234567' }).count({ n: 'id' }).first();
-  assert.equal(Number(count.n), 1);
-  assert.equal((await p('POST', '/api/public/order', { name: 'x', phone: '123', district: 'y', product_id: 1, qty: 1 })).status, 400);
+  assert.equal(await Customer.countDocuments({ phone: '0551234567' }), 1);
+  assert.equal((await p('POST', '/api/public/order', { name: 'x', phone: '123', district: 'y', product_id: ids.water, qty: 1 })).status, 400);
 });
 
-function round(n) { return Math.round(n * 100) / 100; }
+test('Excel import is idempotent and continues customer codes', { skip }, async () => {
+  const a = client();
+  await a('POST', '/api/auth/login', { phone: '0500000001', password: 'admin-pass' });
+  const data = {
+    customers: [{ code: 's50', name: 'بيت', phone: '0500203007', district: 'علياء' }],
+    products: [{ sku: 'P-002', name: 'مياه المنهل', unit_price: 8.5, unit_cost: 5.5, opening_stock: 0 }],
+    sales: [{ invoice: null, date: '2026-11-11', customer_code: 's50', sku: 'P-002', qty: 99, unit_price: 8.5, total: 841.5, paid: 0, method: null }],
+  };
+  const r1 = await a('POST', '/api/admin/import', data);
+  assert.deepEqual(r1.data, { customers: 1, products: 1, sales: 1, skipped: 0 });
+  const r2 = await a('POST', '/api/admin/import', data);
+  assert.deepEqual(r2.data, { customers: 0, products: 0, sales: 0, skipped: 1 });
+  const c = await a('POST', '/api/customers', { name: 'بعد الاستيراد' });
+  assert.equal(c.data.code, 's51');
+  const debts = await a('GET', '/api/customers?debt=1');
+  assert.ok(debts.data.some((x) => x.code === 's50' && x.balance === 841.5));
+});

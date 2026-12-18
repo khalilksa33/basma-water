@@ -1,0 +1,41 @@
+# Basma Water — MongoDB + Node/Express app.
+# MongoDB is only reachable on the internal Docker network; the app listens on 127.0.0.1:${APP_PORT}
+# and is published to the internet by the host's reverse proxy (nginx) — see deploy/install.sh.
+name: basma-water
+
+services:
+  mongo:
+    image: mongo:7
+    command: ["--replSet", "rs0", "--bind_ip_all"]
+    restart: unless-stopped
+    volumes:
+      - mongo-data:/data/db
+    networks: [internal]
+    healthcheck:
+      # Initiates the single-node replica set on first start (needed for transactions), then reports its state.
+      test: ["CMD", "mongosh", "--quiet", "--eval", "try { rs.status().ok } catch (e) { rs.initiate({_id: 'rs0', members: [{_id: 0, host: 'mongo:27017'}]}).ok }"]
+      interval: 10s
+      timeout: 10s
+      start_period: 30s
+      retries: 10
+
+  app:
+    build: .
+    image: basma-water:latest
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      MONGO_URL: mongodb://mongo:27017/basma?replicaSet=rs0
+      PORT: "3000"
+    ports:
+      - "127.0.0.1:${APP_PORT:-3100}:3000"
+    depends_on:
+      mongo:
+        condition: service_healthy
+    networks: [internal]
+
+volumes:
+  mongo-data:
+
+networks:
+  internal:

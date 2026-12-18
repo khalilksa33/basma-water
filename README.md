@@ -6,11 +6,13 @@ with credit aging, stock, purchases, expenses and daily profit.
 
 Arabic, right-to-left, built for phones. See [`docs/MVP.md`](docs/MVP.md) for the data model and screens.
 
-## Stack
+## Stack (MERN)
 
-- Node.js 20+ / Express, Knex — MySQL in production, SQLite for local development
-- React 18 + Vite
+- **M**ongoDB 7 + Mongoose — single-node replica set, so deliveries, payments and stock change together in one transaction
+- **E**xpress 4 on **N**ode.js 22
+- **R**eact 18 + Vite
 - Auth: phone + password, bcrypt, JWT in an httpOnly cookie; roles `admin` and `driver`
+- Docker Compose for production (`mongo` + `app`)
 
 ## Routes
 
@@ -24,10 +26,13 @@ Arabic, right-to-left, built for phones. See [`docs/MVP.md`](docs/MVP.md) for th
 ## Run locally
 
 ```bash
+docker run -d --name basma-mongo -p 27017:27017 mongo:7 --replSet rs0
+docker exec basma-mongo mongosh --quiet --eval "rs.initiate()"
 npm install
+echo "MONGO_URL=mongodb://127.0.0.1:27017/basma?directConnection=true" > .env
 npm run create-admin -- "Your Name" 05XXXXXXXX "a-strong-password"
 npm run dev        # API on :3000, client on :5173
-npm test
+TEST_MONGO_URL="mongodb://127.0.0.1:27017/basma_test?directConnection=true" npm test   # drops basma_test
 ```
 
 ## Import the Excel workbook
@@ -36,15 +41,23 @@ The workbook holds real customer data, so it and its export stay out of Git (`pr
 
 ```bash
 python3 tools/extract_excel.py workbook.xlsx private/import.json   # needs openpyxl
-npm run import -- private/import.json                              # safe to re-run
 ```
 
-## Deploy (Hostinger Node.js hosting)
+Then upload `import.json` in the app (المستخدمون ← استيراد بيانات الإكسل), or run
+`npm run import -- private/import.json`. Re-running never duplicates anything.
 
-1. Create a MySQL database in hPanel.
-2. Create a Node.js app from this repo: build command `npm run build`, start command `npm start`, Node 20+.
-3. Set the environment variables from `.env.example` (`JWT_SECRET`, `DB_*`, `NODE_ENV=production`).
-4. The app creates its tables on start. Then run `npm run create-admin` and the import once.
+## Deploy to a VPS (Ubuntu + Docker)
+
+`deploy/install.sh` installs or updates the app on a server that may already host other sites:
+
+```bash
+curl -fsSL <url>/install.sh | sudo DOMAIN=basmawater.net CERT_EMAIL=you@example.com bash
+```
+
+It installs Docker if needed, builds the image, starts MongoDB (not exposed on any host port),
+runs the test suite against a throwaway database, starts the app on `127.0.0.1:3100`, adds one
+nginx site for `DOMAIN` (only after `nginx -t` passes; other sites are untouched), gets a
+Let's Encrypt certificate and asks for the first admin account. Rerun it to update.
 
 ## Roadmap
 

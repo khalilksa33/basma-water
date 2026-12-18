@@ -1,30 +1,52 @@
+import mongoose from 'mongoose';
 import { HttpError, now, today, round2, daysBetween, normPhone } from './util.js';
+import { Counter, Customer, Order, Payment, Product, Setting, StockMovement, User } from './models.js';
+import { withTxn } from './db.js';
 
-export async function settings(db) {
-  const rows = await db('settings').select();
+const oid = (v) => new mongoose.Types.ObjectId(String(v));
+const so = (session) => (session ? { session } : {});
+
+export async function settings() {
+  const rows = await Setting.find().lean();
   return Object.fromEntries(rows.map((r) => [r.key, Number.isNaN(Number(r.value)) ? r.value : Number(r.value)]));
 }
 
-export async function nextCustomerCode(trx) {
-  const codes = await trx('customers').where('code', 'like', 's%').pluck('code');
-  const max = codes.reduce((m, c) => Math.max(m, Number(c.slice(1)) || 0), 0);
-  return `s${max + 1}`;
+async function nextSeq(name, session, floor = 0) {
+  // Make sure the counter never falls below `floor` (e.g. after importing s1…s92).
+  if (floor) await Counter.updateOne({ _id: name }, { $max: { seq: floor } }, { upsert: true, ...so(session) });
+  const c = await Counter.findOneAndUpdate({ _id: name }, { $inc: { seq: 1 } }, { upsert: true, new: true, ...so(session) });
+  return c.seq;
 }
 
-/** Balances and last-order info for all customers (or one). */
-export async function customerBalances(db, customerId) {
-  const billedQ = db('orders').where({ status: 'delivered' })
-    .select('customer_id').sum({ billed: 'total' }).max({ last_order: 'delivered_on' }).count({ orders: 'id' })
-    .groupBy('customer_id');
-  const paidQ = db('payments').select('customer_id').sum({ paid: 'amount' }).groupBy('customer_id');
-  if (customerId) { billedQ.where({ customer_id: customerId }); paidQ.where({ customer_id: customerId }); }
-  const [billed, paid] = await Promise.all([billedQ, paidQ]);
+async function maxCustomerCode(session) {
+  const codes = await Customer.find({ code: /^s\d+$/ }, { code: 1 }, so(session)).lean();
+  return codes.reduce((m, c) => Math.max(m, Number(c.code.slice(1)) || 0), 0);
+}
+
+export async function nextCustomerCode(session) {
+  return `s${await nextSeq('customer', session, await maxCustomerCode(session))}`;
+}
+
+export async function nextOrderNumber(session) {
+  return `B-${String(await nextSeq('order', session)).padStart(6, '0')}`;
+}
+
+/** Map of customerId(string) → { billed, paid, balance, last_order, days_since, orders } */
+export async function customerBalances(customerId) {
+  const match = customerId ? { customer: oid(customerId) } : {};
+  const [billed, paid] = await Promise.all([
+    Order.aggregate([
+      { $match: { status: 'delivered', ...match } },
+      { $group: { _id: '$customer', billed: { $sum: '$total' }, last_order: { $max: '$delivered_on' }, orders: { $sum: 1 } } },
+    ]),
+    Payment.aggregate([{ $match: match }, { $group: { _id: '$customer', paid: { $sum: '$amount' } } }]),
+  ]);
   const map = new Map();
-  for (const b of billed) map.set(b.customer_id, { billed: Number(b.billed) || 0, last_order: b.last_order, orders: Number(b.orders), paid: 0 });
+  for (const b of billed) map.set(String(b._id), { billed: b.billed, last_order: b.last_order, orders: b.orders, paid: 0 });
   for (const p of paid) {
-    const e = map.get(p.customer_id) || { billed: 0, last_order: null, orders: 0, paid: 0 };
-    e.paid = Number(p.paid) || 0;
-    map.set(p.customer_id, e);
+    const e = map.get(String(p._id)) || { billed: 0, last_order: null, orders: 0, paid: 0 };
+    e.paid = p.paid;
+    map.set(String(p._id), e);
   }
   for (const e of map.values()) {
     e.billed = round2(e.billed); e.paid = round2(e.paid);
@@ -34,6 +56,8 @@ export async function customerBalances(db, customerId) {
   return map;
 }
 
+export const EMPTY_BALANCE = { billed: 0, paid: 0, balance: 0, last_order: null, days_since: null, orders: 0 };
+
 export function agingLevel(days, s) {
   if (days == null) return 'ok';
   if (days >= s.credit_red_days) return 'red';
@@ -42,41 +66,46 @@ export function agingLevel(days, s) {
   return 'ok';
 }
 
-async function priceItems(trx, items) {
+export async function stockLevels() {
+  const rows = await StockMovement.aggregate([{ $group: { _id: '$product', stock: { $sum: '$qty' } } }]);
+  return new Map(rows.map((r) => [String(r._id), r.stock]));
+}
+
+async function priceItems(items, session) {
   if (!Array.isArray(items) || items.length === 0) throw new HttpError(400, 'أضف صنفًا واحدًا على الأقل');
-  const ids = [...new Set(items.map((i) => Number(i.product_id)))];
-  const products = await trx('products').whereIn('id', ids).where({ active: true });
-  const byId = new Map(products.map((p) => [p.id, p]));
+  const ids = [...new Set(items.map((i) => String(i.product_id)))];
+  if (!ids.every((id) => mongoose.isValidObjectId(id))) throw new HttpError(400, 'صنف غير موجود');
+  const products = await Product.find({ _id: { $in: ids }, active: true }, null, so(session)).lean();
+  const byId = new Map(products.map((p) => [String(p._id), p]));
   return items.map((i) => {
-    const p = byId.get(Number(i.product_id));
+    const p = byId.get(String(i.product_id));
     if (!p) throw new HttpError(400, 'صنف غير موجود');
     const qty = Number(i.qty);
     if (!Number.isInteger(qty) || qty <= 0 || qty > 100000) throw new HttpError(400, 'الكمية غير صالحة');
-    const unit_price = i.unit_price != null && i.unit_price !== '' ? round2(Number(i.unit_price)) : Number(p.unit_price);
+    const unit_price = i.unit_price != null && i.unit_price !== '' ? round2(Number(i.unit_price)) : p.unit_price;
     if (!Number.isFinite(unit_price) || unit_price < 0) throw new HttpError(400, 'السعر غير صالح');
-    return { product_id: p.id, qty, unit_price, unit_cost: Number(p.unit_cost), line_total: round2(qty * unit_price), returnable: !!p.returnable };
+    return {
+      product: p._id, name: p.name, qty, unit_price, unit_cost: p.unit_cost,
+      line_total: round2(qty * unit_price), returnable: !!p.returnable,
+    };
   });
 }
 
-export async function createOrder(db, { customer_id, items, source = 'phone', driver_id = null, scheduled_for = null, notes = null, created_by = null, number = null }) {
-  return db.transaction(async (trx) => {
-    const customer = await trx('customers').where({ id: customer_id }).first();
-    if (!customer) throw new HttpError(400, 'العميل غير موجود');
-    if (driver_id) {
-      const d = await trx('users').where({ id: driver_id, active: true }).first();
-      if (!d) throw new HttpError(400, 'السائق غير موجود');
+export async function createOrder({ customer_id, items, source = 'phone', driver_id = null, scheduled_for = null, notes = null, created_by = null }) {
+  return withTxn(async (session) => {
+    if (!mongoose.isValidObjectId(customer_id) || !(await Customer.exists({ _id: customer_id }).session(session))) {
+      throw new HttpError(400, 'العميل غير موجود');
     }
-    const lines = await priceItems(trx, items);
+    if (driver_id && !(await User.exists({ _id: driver_id, active: true }).session(session))) throw new HttpError(400, 'السائق غير موجود');
+    const lines = await priceItems(items, session);
     const total = round2(lines.reduce((s, l) => s + l.line_total, 0));
-    const tmp = `tmp-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-    const [id] = await trx('orders').insert({
-      number: number || tmp, customer_id, source, status: driver_id ? 'assigned' : 'new', driver_id,
-      scheduled_for: scheduled_for || today(), total, notes, created_by, created_at: now(),
-    });
-    const orderId = typeof id === 'object' ? id.id : id;
-    if (!number) await trx('orders').where({ id: orderId }).update({ number: `B-${String(orderId).padStart(6, '0')}` });
-    await trx('order_items').insert(lines.map(({ returnable, ...l }) => ({ ...l, order_id: orderId })));
-    return orderId;
+    const [order] = await Order.create([{
+      number: await nextOrderNumber(session), customer: customer_id, source,
+      status: driver_id ? 'assigned' : 'new', driver: driver_id || undefined,
+      scheduled_for: scheduled_for || today(), total, notes, items: lines,
+      created_by: created_by || undefined, created_at: now(),
+    }], so(session));
+    return String(order._id);
   });
 }
 
@@ -84,43 +113,47 @@ export async function createOrder(db, { customer_id, items, source = 'phone', dr
  * Mark an order delivered: stock out, empties, optional payment.
  * payment: { method: 'cash'|'transfer'|'credit', amount, reference }
  */
-export async function deliverOrder(db, orderId, { user, qtys = null, empties_collected = 0, payment = { method: 'credit' }, delivered_on = null }) {
-  return db.transaction(async (trx) => {
-    const order = await trx('orders').where({ id: orderId }).first();
+export async function deliverOrder(orderId, { user, qtys = null, empties_collected = 0, payment = { method: 'credit' }, delivered_on = null }) {
+  return withTxn(async (session) => {
+    const order = await Order.findById(orderId, null, so(session));
     if (!order) throw new HttpError(404, 'الطلب غير موجود');
-    if (user.role === 'driver' && order.driver_id !== user.id) throw new HttpError(403, 'هذا الطلب ليس لك');
+    if (user.role === 'driver' && String(order.driver) !== String(user.id)) throw new HttpError(403, 'هذا الطلب ليس لك');
     if (order.status === 'delivered') throw new HttpError(409, 'الطلب مُسلَّم مسبقًا');
     if (order.status === 'cancelled') throw new HttpError(409, 'الطلب ملغي');
 
-    let items = await trx('order_items as i').join('products as p', 'p.id', 'i.product_id')
-      .where('i.order_id', orderId).select('i.*', 'p.returnable');
+    let items = order.items.map((i) => i.toObject());
     if (qtys && typeof qtys === 'object') {
       for (const it of items) {
-        if (qtys[it.id] == null) continue;
-        const q = Number(qtys[it.id]);
+        const v = qtys[String(it._id)];
+        if (v == null || v === '') continue;
+        const q = Number(v);
         if (!Number.isInteger(q) || q < 0) throw new HttpError(400, 'الكمية غير صالحة');
         it.qty = q;
-        it.line_total = round2(q * Number(it.unit_price));
-        if (q === 0) await trx('order_items').where({ id: it.id }).del();
-        else await trx('order_items').where({ id: it.id }).update({ qty: q, line_total: it.line_total });
+        it.line_total = round2(q * it.unit_price);
       }
       items = items.filter((i) => i.qty > 0);
       if (!items.length) throw new HttpError(400, 'لا يمكن تسليم طلب بدون كميات — ألغِ الطلب بدلًا من ذلك');
     }
-    const total = round2(items.reduce((s, i) => s + Number(i.line_total), 0));
+    const total = round2(items.reduce((s, i) => s + i.line_total, 0));
     const empties = Number(empties_collected) || 0;
     if (!Number.isInteger(empties) || empties < 0) throw new HttpError(400, 'عدد الفوارغ غير صالح');
 
     const ts = now();
     const day = delivered_on || today();
-    await trx('orders').where({ id: orderId }).update({
-      status: 'delivered', total, delivered_on: day, delivered_at: ts, empties_collected: empties,
-      driver_id: order.driver_id || (user.role === 'driver' ? user.id : null),
-    });
-    await trx('stock_movements').insert(items.map((i) => ({ product_id: i.product_id, qty: -i.qty, type: 'sale', ref_id: orderId, created_at: ts })));
+    // Status guard makes a double submit (two taps, two drivers) fail instead of delivering twice.
+    const set = { status: 'delivered', items, total, delivered_on: day, delivered_at: ts, empties_collected: empties };
+    if (!order.driver && user.role === 'driver') set.driver = user.id;
+    const updated = await Order.findOneAndUpdate(
+      { _id: order._id, status: { $in: ['new', 'assigned'] } },
+      { $set: set },
+      { new: true, ...so(session) },
+    );
+    if (!updated) throw new HttpError(409, 'الطلب مُسلَّم مسبقًا');
+
+    await StockMovement.insertMany(items.map((i) => ({ product: i.product, qty: -i.qty, type: 'sale', ref: order._id, created_at: ts })), so(session));
     const returnableQty = items.filter((i) => i.returnable).reduce((s, i) => s + i.qty, 0);
     if (returnableQty || empties) {
-      await trx('customers').where({ id: order.customer_id }).increment('empties_held', returnableQty - empties);
+      await Customer.updateOne({ _id: order.customer }, { $inc: { empties_held: returnableQty - empties } }, so(session));
     }
     const method = payment?.method || 'credit';
     if (method !== 'credit') {
@@ -128,48 +161,103 @@ export async function deliverOrder(db, orderId, { user, qtys = null, empties_col
       const amount = payment.amount == null || payment.amount === '' ? total : round2(Number(payment.amount));
       if (!Number.isFinite(amount) || amount < 0) throw new HttpError(400, 'المبلغ غير صالح');
       if (amount > 0) {
-        await trx('payments').insert({
-          customer_id: order.customer_id, order_id: orderId, amount, method,
-          reference: payment.reference || null, received_by: user.id, paid_on: day,
-          settled_at: method === 'transfer' || user.role === 'admin' ? ts : null, created_at: ts,
-        });
+        await Payment.create([{
+          customer: order.customer, order: order._id, amount, method,
+          reference: payment.reference || undefined, received_by: user.id, paid_on: day,
+          settled_at: method === 'transfer' || user.role === 'admin' ? ts : undefined, created_at: ts,
+        }], so(session));
       }
     }
     return { total };
   });
 }
 
-export async function cancelOrder(db, orderId) {
-  return db.transaction(async (trx) => {
-    const order = await trx('orders').where({ id: orderId }).first();
+export async function cancelOrder(orderId) {
+  return withTxn(async (session) => {
+    const order = await Order.findById(orderId, null, so(session));
     if (!order) throw new HttpError(404, 'الطلب غير موجود');
     if (order.status === 'cancelled') return;
     if (order.status === 'delivered') {
-      const paid = await trx('payments').where({ order_id: orderId }).first();
-      if (paid) throw new HttpError(409, 'على هذا الطلب دفعة مسجّلة — احذف الدفعة أولًا');
-      const items = await trx('order_items as i').join('products as p', 'p.id', 'i.product_id')
-        .where('i.order_id', orderId).select('i.*', 'p.returnable');
-      await trx('stock_movements').where({ type: 'sale', ref_id: orderId }).del();
-      const returnableQty = items.filter((i) => i.returnable).reduce((s, i) => s + i.qty, 0);
-      await trx('customers').where({ id: order.customer_id }).decrement('empties_held', returnableQty - order.empties_collected);
+      if (await Payment.exists({ order: order._id }).session(session)) {
+        throw new HttpError(409, 'على هذا الطلب دفعة مسجّلة — احذف الدفعة أولًا');
+      }
+      await StockMovement.deleteMany({ type: 'sale', ref: order._id }, so(session));
+      const returnableQty = order.items.filter((i) => i.returnable).reduce((s, i) => s + i.qty, 0);
+      const delta = returnableQty - order.empties_collected;
+      if (delta) await Customer.updateOne({ _id: order.customer }, { $inc: { empties_held: -delta } }, so(session));
     }
-    await trx('orders').where({ id: orderId }).update({ status: 'cancelled' });
+    order.status = 'cancelled';
+    await order.save(so(session));
   });
 }
 
-export async function findOrCreateCustomer(trx, { name, phone, district, address }) {
+export async function findOrCreateCustomer({ name, phone, district, address }, session = null) {
   const p = normPhone(phone);
   if (p) {
-    const existing = await trx('customers').where({ phone: p }).first();
-    if (existing) return existing.id;
+    const existing = await Customer.findOne({ phone: p }, { _id: 1 }, so(session)).lean();
+    if (existing) return String(existing._id);
   }
-  const code = await nextCustomerCode(trx);
-  const [id] = await trx('customers').insert({ code, name, phone: p, district, address, created_at: now() });
-  return typeof id === 'object' ? id.id : id;
+  const [c] = await Customer.create([{
+    code: await nextCustomerCode(session), name, phone: p || undefined, district, address, created_at: now(),
+  }], so(session));
+  return String(c._id);
 }
 
-export async function stockLevels(db) {
-  const rows = await db('products as p').leftJoin('stock_movements as m', 'm.product_id', 'p.id')
-    .groupBy('p.id').select('p.id').sum({ stock: 'm.qty' });
-  return new Map(rows.map((r) => [r.id, Number(r.stock) || 0]));
+/** Import the JSON produced from the Excel workbook. Safe to re-run. */
+export async function importData(data) {
+  if (!data || !Array.isArray(data.customers) || !Array.isArray(data.products) || !Array.isArray(data.sales)) {
+    throw new HttpError(400, 'ملف الاستيراد غير صالح');
+  }
+  const stats = { customers: 0, products: 0, sales: 0, skipped: 0 };
+  return withTxn(async (session) => {
+    const s = so(session);
+    for (const c of data.customers) {
+      if (!c.code) continue;
+      const set = { name: c.name || c.code, phone: normPhone(c.phone) || undefined, district: c.district || undefined };
+      const r = await Customer.updateOne({ code: c.code }, { $set: set, $setOnInsert: { code: c.code, created_at: now() } }, { upsert: true, ...s });
+      if (r.upsertedCount) stats.customers++;
+    }
+    for (const p of data.products) {
+      if (!p.sku) continue;
+      const set = {
+        name: p.name, unit_price: round2(p.unit_price || 0), unit_cost: round2(p.unit_cost || 0),
+        returnable: /مياه|water|جالون/i.test(p.name || ''),
+      };
+      const r = await Product.updateOne({ sku: p.sku }, { $set: set, $setOnInsert: { sku: p.sku, active: true } }, { upsert: true, ...s });
+      if (r.upsertedCount) stats.products++;
+      const prod = await Product.findOne({ sku: p.sku }, null, s);
+      if (p.opening_stock && !(await StockMovement.exists({ product: prod._id, type: 'opening' }).session(session))) {
+        await StockMovement.create([{ product: prod._id, qty: p.opening_stock, type: 'opening', note: 'Excel', created_at: now() }], s);
+      }
+    }
+    const sorted = [...data.sales].sort((a, b) => String(a.date).localeCompare(String(b.date)));
+    let n = 0;
+    for (const sale of sorted) {
+      n++;
+      const number = sale.invoice ? `XL-${sale.invoice}` : `XL-${n}`;
+      if (await Order.exists({ number }).session(session)) { stats.skipped++; continue; }
+      const customer = await Customer.findOne({ code: sale.customer_code }, null, s);
+      const product = await Product.findOne({ sku: sale.sku }, null, s);
+      if (!customer || !product || !/^\d{4}-\d{2}-\d{2}$/.test(String(sale.date))) { stats.skipped++; continue; }
+      const ts = `${sale.date} 12:00:00`;
+      const qty = Number(sale.qty);
+      const unit_price = Number(sale.unit_price);
+      const total = round2(sale.total ?? qty * unit_price);
+      const [order] = await Order.create([{
+        number, customer: customer._id, source: 'excel', status: 'delivered',
+        scheduled_for: sale.date, delivered_on: sale.date, delivered_at: ts, total, created_at: ts,
+        items: [{ product: product._id, name: product.name, qty, unit_price, unit_cost: product.unit_cost, line_total: total, returnable: product.returnable }],
+      }], s);
+      await StockMovement.create([{ product: product._id, qty: -qty, type: 'sale', ref: order._id, created_at: ts }], s);
+      if (Number(sale.paid) > 0) {
+        await Payment.create([{
+          customer: customer._id, order: order._id, amount: round2(sale.paid),
+          method: /حوال|transfer/i.test(sale.method || '') ? 'transfer' : 'cash',
+          paid_on: sale.date, settled_at: ts, created_at: ts,
+        }], s);
+      }
+      stats.sales++;
+    }
+    return stats;
+  });
 }

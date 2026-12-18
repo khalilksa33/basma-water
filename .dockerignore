@@ -1,0 +1,9 @@
+node_modules
+client/dist
+private
+data
+.env
+.env.*
+.git
+*.xlsx
+*.sqlite
