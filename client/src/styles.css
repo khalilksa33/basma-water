@@ -102,3 +102,5 @@ label.check { display: flex; align-items: center; gap: .5rem; color: var(--ink);
   .row3 span { grid-column: 1 / -1; }
 }
 .tbl td:first-child { white-space: nowrap; }
+.public fieldset.card { margin-top: 0; box-shadow: none; }
+fieldset.card legend { padding: 0 .4rem; font-weight: 600; color: var(--ink); }
