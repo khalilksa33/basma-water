@@ -1,0 +1,15 @@
+# Prints the VPS's SSH host keys (public information) so they can be pinned in the
+# VPS_KNOWN_HOSTS secret. Run it manually from the Actions tab; compare with
+# `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on the server if in doubt.
+name: Show VPS host keys
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          ssh-keyscan -t ed25519,ecdsa,rsa 191.45.2.204 2>/dev/null | sort > known_hosts
+          echo "== known_hosts"; cat known_hosts
+          echo "== fingerprints"; ssh-keygen -lf known_hosts
