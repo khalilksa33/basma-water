@@ -1,0 +1,28 @@
+# API tests run with the new image against a throwaway database (basma_test, dropped before and
+# after). deploy/deploy.sh rolls the app out only when this Job succeeds.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: JOB_NAME
+  namespace: basma
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels: { app: basma-tests }
+    spec:
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+      containers:
+        - name: tests
+          image: IMAGE_REF
+          imagePullPolicy: IfNotPresent
+          command: ["node", "--test", "server/test/api.test.js"]
+          env:
+            - name: TEST_MONGO_URL
+              value: mongodb://mongo-0.mongo.basma.svc.cluster.local:27017/basma_test?replicaSet=rs0
+          resources:
+            limits: { memory: 512Mi }

@@ -55,22 +55,20 @@ publishes `ghcr.io/khalilksa33/basma-water:latest` (and `:sha-<commit>`).
 Make the package public once (GitHub → Packages → basma-water → Package settings → Change visibility),
 or pass `GHCR_TOKEN` (a `read:packages` token) to the deploy script.
 
-### Kubernetes (production: single-node kubeadm cluster)
+### Kubernetes (production: the VPS's kubeadm cluster) — automatic
 
-On the control-plane node:
+Each push to `main`: tests → image on GHCR → **deploy** job, which SSHes into the VPS (like LazeezGo)
+and runs `deploy/deploy.sh`. On the server it creates the `basma` namespace and secrets once, starts
+MongoDB (`deploy/k8s/basma.yaml`, data in `/var/lib/basma-water/mongo`), runs the API tests as a Job
+with the new image, and only then applies `deploy/k8s/app.yaml`.
 
-```bash
-curl -fsSL https://raw.githubusercontent.com/khalilksa33/basma-water/main/deploy/k8s/deploy.sh | sudo bash
-```
+Public traffic reaches the app through the Caddy pod in the `lazeezgo` namespace (ports 80/443),
+which proxies `basmawater.net` to `basma-app.basma.svc.cluster.local:80` and gets its certificate.
 
-Everything goes into the `basma` namespace: MongoDB as a StatefulSet (single-node replica set, no
-external exposure), the app as a Deployment, and an Ingress for `basmawater.net` and `www.` on the
-cluster's existing IngressClass, with a cert-manager certificate when a ClusterIssuer exists. The
-script reads the cluster to pick the IngressClass, StorageClass and ClusterIssuer (override with
-`INGRESS_CLASS=`, `STORAGE_CLASS=`, `CLUSTER_ISSUER=`); with no default StorageClass it creates a
-local volume at `/var/lib/basma-water/mongo`. It refuses to take over a host another Ingress serves,
-runs the test suite as a Job against a throwaway database before rolling out, and asks for the first
-admin account. Rerun it after each push to update.
+Repository secrets: `VPS_SSH_KEY` (key "github-actions-basma-deploy" on the VPS) and
+`VPS_KNOWN_HOSTS` (run the "Show VPS host keys" workflow to get them).
+
+First admin: `kubectl -n basma exec deploy/basma-app -- node server/scripts/create-admin.js "Name" 05XXXXXXXX 'password'`
 
 ### Plain Docker server
 

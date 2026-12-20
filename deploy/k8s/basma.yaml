@@ -1,0 +1,84 @@
+# Basma Water on the VPS's Kubernetes cluster (namespace `basma`).
+# Namespace, settings and MongoDB. The app itself is in app.yaml, applied only after the tests pass.
+# Public traffic: the Caddy pod in the `lazeezgo` namespace holds ports 80/443 and proxies
+# basmawater.net to the basma-app Service below (see lazeezgo deploy/k8s/caddy.yaml).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: basma
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: basma-config
+  namespace: basma
+data:
+  NODE_ENV: "production"
+  PORT: "3000"
+  HTTPS: "true"   # Caddy terminates TLS; cookies are Secure
+  MONGO_URL: "mongodb://mongo-0.mongo.basma.svc.cluster.local:27017/basma?replicaSet=rs0"
+---
+# MongoDB 7, single-node replica set (transactions), data on the node like LazeezGo's.
+# Reachable only inside the cluster.
+apiVersion: v1
+kind: Service
+metadata:
+  name: mongo
+  namespace: basma
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true   # mongo-0.mongo must resolve before rs.initiate() can run
+  selector: { app: mongo }
+  ports:
+    - { name: mongo, port: 27017 }
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: mongo
+  namespace: basma
+spec:
+  serviceName: mongo
+  replicas: 1
+  selector:
+    matchLabels: { app: mongo }
+  template:
+    metadata:
+      labels: { app: mongo }
+    spec:
+      containers:
+        - name: mongo
+          image: mongo:7
+          args: ["--replSet", "rs0", "--bind_ip_all", "--wiredTigerCacheSizeGB", "0.5"]
+          ports:
+            - { containerPort: 27017, name: mongo }
+          volumeMounts:
+            - { name: data, mountPath: /data/db }
+          resources:
+            requests: { cpu: 100m, memory: 512Mi }
+            limits: { memory: 1536Mi }
+          readinessProbe:
+            # First run initiates the replica set; ready once this member is the writable primary.
+            exec:
+              command:
+                - mongosh
+                - --quiet
+                - --eval
+                - >-
+                  try { rs.status() } catch (e) {
+                  rs.initiate({_id: 'rs0', members: [{_id: 0, host: 'mongo-0.mongo.basma.svc.cluster.local:27017'}]}) };
+                  quit(db.hello().isWritablePrimary ? 0 : 1)
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 10
+          livenessProbe:
+            exec:
+              command: ["mongosh", "--quiet", "--eval", "quit(db.adminCommand({ping: 1}).ok ? 0 : 1)"]
+            initialDelaySeconds: 60
+            periodSeconds: 30
+            timeoutSeconds: 10
+      volumes:
+        - name: data
+          hostPath:
+            path: /var/lib/basma-water/mongo
+            type: DirectoryOrCreate
