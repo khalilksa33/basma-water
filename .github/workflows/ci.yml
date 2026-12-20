@@ -91,7 +91,7 @@ jobs:
           install -d -m 700 ~/.ssh
           printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/id_ed25519 && chmod 600 ~/.ssh/id_ed25519
           printf '%s\n' "$VPS_KNOWN_HOSTS" > ~/.ssh/known_hosts
-          printf 'Host *\n  StrictHostKeyChecking yes\n  BatchMode yes\n  ServerAliveInterval 30\n' > ~/.ssh/config
+          printf 'Host *\n  StrictHostKeyChecking yes\n  BatchMode yes\n  ServerAliveInterval 30\n  ConnectTimeout 20\n  ConnectionAttempts 4\n' > ~/.ssh/config
 
       - name: Deploy
         run: IMAGE="ghcr.io/${GITHUB_REPOSITORY}:sha-${GITHUB_SHA::7}" bash deploy/deploy.sh
