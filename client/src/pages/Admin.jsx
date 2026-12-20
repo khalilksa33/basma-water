@@ -269,6 +269,13 @@ export function Reports() {
 
 export function ImportExcel() {
   const [result, setResult] = useState(null);
+  const [text, setText] = useState('');
+  const [runText, busyText, errorText] = useSubmit(async () => {
+    let data;
+    try { data = JSON.parse(text); } catch { throw new Error('النص ليس JSON صالحًا'); }
+    setResult(await api('POST', '/admin/import', data));
+    setText('');
+  });
   const [run, busy, error] = useSubmit(async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -284,6 +291,11 @@ export function ImportExcel() {
       </p>
       <input type="file" accept="application/json,.json" disabled={busy} onChange={run} />
       <ErrorBox error={error} />
+      <label>أو الصق محتوى الملف هنا
+        <textarea rows="4" dir="ltr" aria-label="بيانات الاستيراد" value={text} onChange={(e) => setText(e.target.value)} />
+      </label>
+      <button type="button" className="btn" disabled={busyText || !text.trim()} onClick={() => runText()}>استيراد النص</button>
+      <ErrorBox error={errorText} />
       {result && (
         <p className="alert ok">
           تم: {result.customers} عميل جديد، {result.products} صنف جديد، {result.sales} عملية بيع

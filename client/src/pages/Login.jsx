@@ -1,9 +1,10 @@
 import { useState } from 'react';
-import { Navigate } from 'react-router-dom';
-import { api, useAuth, useSubmit, ErrorBox } from '../lib.jsx';
+import { Link, Navigate } from 'react-router-dom';
+import { api, useApi, useAuth, useSubmit, ErrorBox } from '../lib.jsx';
 
 export default function Login() {
   const { user, setUser } = useAuth();
+  const [setup] = useApi('/setup/status');
   const [phone, setPhone] = useState('');
   const [password, setPassword] = useState('');
   const [submit, busy, error] = useSubmit(async (e) => {
@@ -19,6 +20,7 @@ export default function Login() {
         <label>كلمة المرور<input type="password" required value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" /></label>
         <ErrorBox error={error} />
         <button className="btn primary" disabled={busy}>دخول</button>
+        {setup?.needed && <p className="center small"><Link to="/setup">الإعداد الأول: إنشاء حساب المدير والمستخدمين</Link></p>}
       </form>
     </div>
   );

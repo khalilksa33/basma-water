@@ -17,6 +17,8 @@ data:
   PORT: "3000"
   HTTPS: "true"   # Caddy terminates TLS; cookies are Secure
   MONGO_URL: "mongodb://mongo-0.mongo.basma.svc.cluster.local:27017/basma?replicaSet=rs0"
+  # First-run setup page (/setup) works only while no admin exists, with the code whose SHA-256 is here.
+  SETUP_CODE_SHA256: "7bae09b1ef88cb5f08236a94e410fcf7105b6dc963a4a640395b0a9ad67c3d19"
 ---
 # MongoDB 7, single-node replica set (transactions), data on the node like LazeezGo's.
 # Reachable only inside the cluster.

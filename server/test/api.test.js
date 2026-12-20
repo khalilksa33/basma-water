@@ -163,3 +163,35 @@ test('Excel import is idempotent and continues customer codes', { skip }, async 
   const debts = await a('GET', '/api/customers?debt=1');
   assert.ok(debts.data.some((x) => x.code === 's50' && x.balance === 841.5));
 });
+
+test('first-run setup: needs the code, creates up to 5 users with an admin first, then locks', { skip }, async () => {
+  const code = 'TEST-SETUP-CODE';
+  process.env.SETUP_CODE_SHA256 = (await import('node:crypto')).createHash('sha256').update(code).digest('hex');
+  const p = client();
+  // an admin already exists from before(): setup is locked
+  assert.equal((await p('GET', '/api/setup/status')).data.needed, false);
+  assert.equal((await p('POST', '/api/setup', { code, users: [{ name: 'X', phone: '0511111111', password: '12345678' }] })).status, 409);
+
+  await User.deleteMany({});
+  assert.equal((await p('GET', '/api/setup/status')).data.needed, true);
+  assert.equal((await p('POST', '/api/setup', { code: 'wrong', users: [{ name: 'X', phone: '0511111111', password: '12345678' }] })).status, 403);
+  const six = Array.from({ length: 6 }, (_, i) => ({ name: `U${i}`, phone: `051111111${i}`, password: '12345678' }));
+  assert.equal((await p('POST', '/api/setup', { code, users: six })).status, 400);
+  assert.equal((await p('POST', '/api/setup', { code, users: [{ name: 'A', phone: '0511111111', password: 'short' }] })).status, 400);
+
+  const ok = await p('POST', '/api/setup', {
+    code,
+    users: [
+      { name: 'المدير', phone: '0511111111', password: 'admin-pass-1', role: 'driver' }, // first is always admin
+      { name: 'سائق', phone: '0522222222', password: 'driver-pass-1' },
+      { name: 'مشرف', phone: '0533333333', password: 'admin-pass-2', role: 'admin' },
+      { name: '', phone: '', password: '' }, // empty rows are ignored
+    ],
+  });
+  assert.equal(ok.status, 201, JSON.stringify(ok.data));
+  assert.deepEqual(ok.data.created.map((u) => u.role), ['admin', 'driver', 'admin']);
+  assert.equal((await p('POST', '/api/setup', { code, users: [{ name: 'B', phone: '0544444444', password: '12345678' }] })).status, 409);
+  assert.equal((await p('GET', '/api/setup/status')).data.needed, false);
+  assert.equal((await p('POST', '/api/auth/login', { phone: '0511111111', password: 'admin-pass-1' })).data.role, 'admin');
+  delete process.env.SETUP_CODE_SHA256;
+});

@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import express from 'express';
 import rateLimit from 'express-rate-limit';
 import mongoose from 'mongoose';
@@ -92,6 +93,47 @@ export function apiRouter() {
     });
     const order = await Order.findById(oid, 'number total').lean();
     res.status(201).json({ number: order.number, total: order.total });
+  }));
+
+  // ---------- first-run setup: create up to 5 users (the first is the admin) ----------
+  // Works only while no admin exists, and only with the setup code whose SHA-256 is in
+  // SETUP_CODE_SHA256 (the code itself is never stored). Without that setting it is disabled.
+  r.get('/setup/status', ah(async (_req, res) => {
+    const enabled = Boolean(process.env.SETUP_CODE_SHA256);
+    res.json({ needed: enabled && !(await User.exists({ role: 'admin' })) });
+  }));
+  const setupLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 10, standardHeaders: true, legacyHeaders: false });
+  r.post('/setup', setupLimiter, ah(async (req, res) => {
+    const expected = String(process.env.SETUP_CODE_SHA256 || '').toLowerCase();
+    if (!/^[0-9a-f]{64}$/.test(expected)) throw new HttpError(403, 'الإعداد غير مفعّل');
+    const given = crypto.createHash('sha256').update(String(req.body.code || '').trim()).digest();
+    if (!crypto.timingSafeEqual(given, Buffer.from(expected, 'hex'))) throw new HttpError(403, 'رمز الإعداد غير صحيح');
+    if (await User.exists({ role: 'admin' })) throw new HttpError(409, 'تم الإعداد مسبقًا — سجّل الدخول');
+
+    const raw = (Array.isArray(req.body.users) ? req.body.users : [])
+      .filter((u) => u && (String(u.name || '').trim() || String(u.phone || '').trim()));
+    if (raw.length < 1 || raw.length > 5) throw new HttpError(400, 'أدخل من مستخدم واحد إلى 5 مستخدمين');
+    const seen = new Set();
+    const users = [];
+    for (const [i, u] of raw.entries()) {
+      const n = i + 1;
+      const name = str(u.name, `اسم المستخدم ${n}`, { max: 100, required: true });
+      const phone = normPhone(u.phone);
+      if (!phone || !/^05\d{8}$/.test(phone)) throw new HttpError(400, `جوال المستخدم ${n} غير صالح (05XXXXXXXX)`);
+      if (seen.has(phone)) throw new HttpError(400, `جوال المستخدم ${n} مكرر`);
+      seen.add(phone);
+      const password = String(u.password || '');
+      if (password.length < 8) throw new HttpError(400, `كلمة مرور المستخدم ${n}: 8 أحرف على الأقل`);
+      const role = i === 0 ? 'admin' : (u.role === 'admin' ? 'admin' : 'driver');
+      users.push({ name, phone, role, password_hash: await hashPassword(password), active: true, created_at: now() });
+    }
+    await withTxn(async (session) => {
+      const opt = session ? { session } : {};
+      if (await User.exists({ role: 'admin' }).session(session)) throw new HttpError(409, 'تم الإعداد مسبقًا — سجّل الدخول');
+      if (await User.exists({ phone: { $in: [...seen] } }).session(session)) throw new HttpError(409, 'أحد أرقام الجوال مستخدم مسبقًا');
+      await User.create(users, { ordered: true, ...opt });
+    });
+    res.status(201).json({ created: users.map((u) => ({ name: u.name, phone: u.phone, role: u.role })) });
   }));
 
   // everything below needs a signed-in user

@@ -5,6 +5,7 @@ import { AuthProvider, Loading, api, useAuth } from './lib.jsx';
 import './styles.css';
 import PublicOrder from './pages/PublicOrder.jsx';
 import Login from './pages/Login.jsx';
+import Setup from './pages/Setup.jsx';
 import Dashboard from './pages/Dashboard.jsx';
 import { OrdersList, NewOrder, OrderDetail } from './pages/Orders.jsx';
 import { CustomersList, CustomerDetail, Debts } from './pages/Customers.jsx';
@@ -50,6 +51,7 @@ function App() {
     <Routes>
       <Route path="/" element={<PublicOrder />} />
       <Route path="/login" element={<Login />} />
+      <Route path="/setup" element={<Setup />} />
       <Route element={<RequireRole role="admin" />}>
         <Route path="/admin" element={<Shell links={adminLinks} />}>
           <Route index element={<Dashboard />} />
