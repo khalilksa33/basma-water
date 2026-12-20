@@ -1,6 +1,8 @@
 // Integration tests against a real MongoDB.
 // Run with: TEST_MONGO_URL=mongodb://127.0.0.1:27017/basma_test npm test
 // The database named in TEST_MONGO_URL is DROPPED before and after the run — never point it at live data.
+// Tests sign users in: give them a throwaway secret if none is set (the image runs with NODE_ENV=production).
+process.env.JWT_SECRET ||= 'test-only-secret';
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import mongoose from 'mongoose';

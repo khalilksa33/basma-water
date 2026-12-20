@@ -35,9 +35,16 @@ kubectl -n basma wait --for=condition=Ready pod/mongo-0 --timeout=300s
 JOB="basma-tests-$(date +%Y%m%d%H%M%S)"
 echo "== Tests ($JOB)"
 render test-job.yaml | kubectl apply -f -
-if ! kubectl -n basma wait --for=condition=Complete "job/$JOB" --timeout=600s; then
+STATE=""
+for _ in $(seq 1 120); do
+    STATE="$(kubectl -n basma get job "$JOB" -o jsonpath='{.status.succeeded}/{.status.failed}')"
+    [ "$STATE" = "1/" ] && break
+    [ "${STATE#*/}" = "1" ] && break
+    sleep 5
+done
+if [ "$STATE" != "1/" ]; then
     kubectl -n basma logs "job/$JOB" --tail=100 || kubectl -n basma describe "job/$JOB" | tail -30
-    echo "== Tests failed: the running version was left untouched"
+    echo "== Tests failed or timed out: the running version was left untouched"
     exit 1
 fi
 kubectl -n basma logs "job/$JOB" | grep -E '^# (tests|pass|fail)' || true

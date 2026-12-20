@@ -22,6 +22,10 @@ spec:
           imagePullPolicy: IfNotPresent
           command: ["node", "--test", "server/test/api.test.js"]
           env:
+            - name: NODE_ENV
+              value: test
+            - name: JWT_SECRET
+              value: test-only-secret
             - name: TEST_MONGO_URL
               value: mongodb://mongo-0.mongo.basma.svc.cluster.local:27017/basma_test?replicaSet=rs0
           resources:
