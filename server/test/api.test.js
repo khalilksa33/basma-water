@@ -276,6 +276,39 @@ test('subscriptions create due orders once and move the next date on', { skip },
 });
 
 
+test('product photos and edits; driver profiles track sales', { skip }, async () => {
+  const a = client();
+  await a('POST', '/api/auth/login', { phone: '0500000001', password: 'admin-pass' });
+  const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+  assert.equal((await a('PUT', `/api/products/${ids.water}/image`, { data: `data:image/png;base64,${png.replace('iVBO', 'AAAA')}` })).status, 400);
+  const up = await a('PUT', `/api/products/${ids.water}/image`, { data: `data:image/png;base64,${png}` });
+  assert.equal(up.status, 200, JSON.stringify(up.data));
+  const img = await fetch(base + up.data.image_url);
+  assert.equal(img.status, 200);
+  assert.equal(img.headers.get('content-type'), 'image/png');
+  const ed = await a('PUT', `/api/products/${ids.water}`, { name: 'مياه بسمة', unit_price: 6, unit_cost: 1.5, returnable: true, size: '18.9 لتر', description: 'جالون' });
+  assert.equal(ed.status, 200);
+  const cat = (await client()('GET', '/api/public/catalog')).data.products.find((p) => p.id === ids.water);
+  assert.equal(cat.size, '18.9 لتر');
+  assert.equal(cat.image_url, up.data.image_url);
+  assert.equal((await a('DELETE', `/api/products/${ids.water}/image`)).status, 200);
+
+  // driver profile: the lifecycle test delivered with cash as this driver
+  assert.equal((await a('PUT', `/api/users/${ids.driver}`, { vehicle: 'هايلكس 1234', area: 'النرجس' })).status, 200);
+  const sum = (await a('GET', '/api/drivers/summary')).data;
+  const row = sum.drivers.find((d) => d.id === ids.driver);
+  assert.ok(row.orders >= 1 && row.sales > 0, JSON.stringify(row));
+  const d = client();
+  await d('POST', '/api/auth/login', { phone: '0500000002', password: 'driver-pass' });
+  const me = await d('GET', '/api/drivers/me/profile');
+  assert.equal(me.status, 200, JSON.stringify(me.data));
+  assert.equal(me.data.driver.vehicle, 'هايلكس 1234');
+  assert.equal(me.data.totals.orders, row.orders);
+  assert.ok(me.data.days.length >= 1);
+  assert.equal((await d('GET', `/api/drivers/${ids.admin}/profile`)).status, 403);
+  assert.equal((await d('GET', '/api/drivers/summary')).status, 403);
+});
+
 test('first-run setup: needs the code, creates up to 5 users with an admin first, then locks', { skip }, async () => {
   const code = 'TEST-SETUP-CODE';
   process.env.SETUP_CODE_SHA256 = (await import('node:crypto')).createHash('sha256').update(code).digest('hex');

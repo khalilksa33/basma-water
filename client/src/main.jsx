@@ -1,6 +1,6 @@
-import { Component, StrictMode } from 'react';
+import { Component, StrictMode, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { BrowserRouter, Navigate, NavLink, Outlet, Route, Routes, useNavigate } from 'react-router-dom';
+import { BrowserRouter, Navigate, NavLink, Outlet, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { AuthProvider, Loading, api, useAuth } from './lib.jsx';
 import { LangProvider, LangToggle, translate as t } from './i18n.jsx';
 import './styles.css';
@@ -13,6 +13,8 @@ import { CustomersList, CustomerDetail, Debts } from './pages/Customers.jsx';
 import { Products, Purchases, Expenses, Cash, Users, Reports } from './pages/Admin.jsx';
 import { DriverHome, DriverDelivery, DriverCash } from './pages/Driver.jsx';
 import { Bundles, Subscriptions } from './pages/Plans.jsx';
+import { DriversList, DriverProfile } from './pages/Drivers.jsx';
+import { Icons } from './art.jsx';
 
 function RequireRole({ role }) {
   const { user } = useAuth();
@@ -26,15 +28,29 @@ function Shell({ links }) {
   const { user, setUser } = useAuth();
   const nav = useNavigate();
   const logout = async () => { await api('POST', '/auth/logout'); setUser(null); nav('/login'); };
+  const [open, setOpen] = useState(false);
+  const loc = useLocation();
+  useEffect(() => { setOpen(false); }, [loc.pathname]);
+  useEffect(() => {
+    if (!open) return undefined;
+    const esc = (e) => e.key === 'Escape' && setOpen(false);
+    window.addEventListener('keydown', esc);
+    return () => window.removeEventListener('keydown', esc);
+  }, [open]);
   return (
-    <div className="shell">
+    <div className={`shell ${open ? 'menu-open' : ''}`}>
       <header className="topbar">
+        <button className="burger" aria-label={t('القائمة')} aria-expanded={open} onClick={() => setOpen(!open)}>
+          {open ? <Icons.close /> : <Icons.menu />}
+        </button>
         <strong className="brand">💧 {t('بسمة')}</strong>
-        <span className="muted small">{user?.name}</span>
+        <span className="muted small hide-xs">{user?.name}</span>
         <LangToggle />
         <button className="link" onClick={logout}>{t('خروج')}</button>
       </header>
+      <div className="backdrop" onClick={() => setOpen(false)} />
       <nav className="tabs">
+        <div className="drawer-user">{user?.name}</div>
         {links.map(([to, label]) => <NavLink key={to} to={to} end={to.split('/').length <= 2}>{t(label)}</NavLink>)}
       </nav>
       <main className="content"><Outlet /></main>
@@ -44,11 +60,11 @@ function Shell({ links }) {
 
 const adminLinks = [
   ['/admin', 'الرئيسية'], ['/admin/orders', 'الطلبات'], ['/admin/customers', 'العملاء'], ['/admin/subscriptions', 'الاشتراكات'],
-  ['/admin/offers', 'العروض والكوبونات'], ['/admin/debts', 'الآجل'],
+  ['/admin/offers', 'العروض والكوبونات'], ['/admin/drivers', 'السائقون'], ['/admin/debts', 'الآجل'],
   ['/admin/cash', 'الكاش'], ['/admin/products', 'المخزون'], ['/admin/purchases', 'المشتريات'],
   ['/admin/expenses', 'المصروفات'], ['/admin/reports', 'التقارير'], ['/admin/users', 'المستخدمون'],
 ];
-const driverLinks = [['/driver', 'توصيلاتي'], ['/driver/cash', 'الكاش معي']];
+const driverLinks = [['/driver', 'توصيلاتي'], ['/driver/cash', 'الكاش معي'], ['/driver/profile', 'ملفي ومبيعاتي']];
 
 function App() {
   return (
@@ -67,6 +83,8 @@ function App() {
           <Route path="debts" element={<Debts />} />
           <Route path="subscriptions" element={<Subscriptions />} />
           <Route path="offers" element={<Bundles />} />
+          <Route path="drivers" element={<DriversList />} />
+          <Route path="drivers/:id" element={<DriverProfile />} />
           <Route path="cash" element={<Cash />} />
           <Route path="products" element={<Products />} />
           <Route path="purchases" element={<Purchases />} />
@@ -80,6 +98,7 @@ function App() {
           <Route index element={<DriverHome />} />
           <Route path="orders/:id" element={<DriverDelivery />} />
           <Route path="cash" element={<DriverCash />} />
+          <Route path="profile" element={<DriverProfile self />} />
         </Route>
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />

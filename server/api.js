@@ -40,6 +40,8 @@ const bundleOut = (b) => ({
   per_gallon: b.coupons + (b.free_bottles || 0) ? round2(b.price / (b.coupons + (b.free_bottles || 0))) : null,
 });
 
+const imageUrl = (p) => (p.image_v ? `/api/public/products/${p._id}/image?v=${p.image_v}` : null);
+
 function subOut(x) {
   const c = x.customer && typeof x.customer === 'object' && x.customer._id ? x.customer : null;
   const p = x.product && typeof x.product === 'object' && x.product._id ? x.product : null;
@@ -99,13 +101,24 @@ export function apiRouter() {
     const rows = await Product.find({ active: true }, 'name unit_price').sort({ sku: 1 }).lean();
     res.json(rows.map((p) => ({ id: String(p._id), name: p.name, unit_price: p.unit_price })));
   }));
+  r.get('/public/products/:id/image', ah(async (req, res) => {
+    const p = await Product.findById(id(req.params.id), '+image image_type').lean();
+    if (!p?.image) throw new HttpError(404, 'غير موجود');
+    res.set('Content-Type', p.image_type || 'image/webp');
+    res.set('Cache-Control', 'public, max-age=31536000, immutable');
+    res.send(Buffer.from(p.image.buffer || p.image));
+  }));
+
   r.get('/public/catalog', ah(async (_req, res) => {
     const [products, bundles] = await Promise.all([
-      Product.find({ active: true }, 'name unit_price returnable').sort({ sku: 1 }).lean(),
+      Product.find({ active: true }, 'name unit_price returnable size description image_v').sort({ sku: 1 }).lean(),
       Bundle.find({ active: true, public: true }).sort({ price: 1 }).lean(),
     ]);
     res.json({
-      products: products.map((p) => ({ id: String(p._id), name: p.name, unit_price: p.unit_price, returnable: !!p.returnable })),
+      products: products.map((p) => ({
+        id: String(p._id), name: p.name, unit_price: p.unit_price, returnable: !!p.returnable,
+        size: p.size || null, description: p.description || null, image_url: imageUrl(p),
+      })),
       bundles: bundles.map(bundleOut),
       frequencies: SUB_DAYS,
       districts: (await Customer.distinct('district')).filter(Boolean).sort().slice(0, 300),
@@ -633,7 +646,8 @@ export function apiRouter() {
   r.get('/products', ah(async (req, res) => {
     const [rows, stock] = await Promise.all([Product.find().sort({ sku: 1 }).lean(), stockLevels()]);
     res.json(rows.map((p) => {
-      const o = { ...pub(p), stock: stock.get(String(p._id)) || 0 };
+      const o = { ...pub(p), image_url: imageUrl(p), stock: stock.get(String(p._id)) || 0 };
+      delete o.image_type; delete o.image_v;
       if (req.user.role !== 'admin') delete o.unit_cost;
       return o;
     }));
@@ -645,7 +659,28 @@ export function apiRouter() {
     unit_cost: num(b.unit_cost === '' || b.unit_cost == null ? 0 : b.unit_cost, 'التكلفة'),
     returnable: !!b.returnable,
     active: b.active !== false,
+    size: str(b.size, 'الحجم', { max: 40 }) || '',
+    description: str(b.description, 'الوصف', { max: 300 }) || '',
   });
+
+  // body: { data: "data:image/webp;base64,..." } — resized in the browser to ≤ 800px
+  r.put('/products/:pid/image', requireAdmin, ah(async (req, res) => {
+    const m = /^data:(image\/(?:webp|png|jpeg));base64,([A-Za-z0-9+/=]+)$/.exec(String(req.body.data || ''));
+    if (!m) throw new HttpError(400, 'الصورة غير صالحة (WebP أو PNG أو JPEG)');
+    const buf = Buffer.from(m[2], 'base64');
+    if (buf.length > 600 * 1024) throw new HttpError(400, 'حجم الصورة كبير — الحد 600 كيلوبايت');
+    const ok = { 'image/png': [0x89, 0x50], 'image/jpeg': [0xff, 0xd8], 'image/webp': [0x52, 0x49] }[m[1]];
+    if (buf[0] !== ok[0] || buf[1] !== ok[1]) throw new HttpError(400, 'الصورة غير صالحة (WebP أو PNG أو JPEG)');
+    const v = crypto.createHash('sha1').update(buf).digest('hex').slice(0, 10);
+    const p = await Product.findByIdAndUpdate(id(req.params.pid), { $set: { image: buf, image_type: m[1], image_v: v } });
+    if (!p) throw new HttpError(404, 'الصنف غير موجود');
+    res.json({ image_url: imageUrl({ _id: p._id, image_v: v }) });
+  }));
+
+  r.delete('/products/:pid/image', requireAdmin, ah(async (req, res) => {
+    await Product.updateOne({ _id: id(req.params.pid) }, { $unset: { image: 1, image_type: 1, image_v: 1 } });
+    res.json({ ok: true });
+  }));
 
   r.post('/products', requireAdmin, ah(async (req, res) => {
     const f = productFields(req.body);
@@ -728,11 +763,118 @@ export function apiRouter() {
 
   // ---------- users ----------
   r.get('/users', requireAdmin, ah(async (_req, res) => {
-    res.json((await User.find({}, 'name phone role active').sort({ _id: 1 }).lean()).map(pub));
+    res.json((await User.find({}, 'name phone role active vehicle area joined_on notes').sort({ _id: 1 }).lean()).map(pub));
   }));
 
   r.get('/drivers', requireAdmin, ah(async (_req, res) => {
     res.json((await User.find({ role: 'driver', active: true }, 'name phone').sort({ name: 1 }).lean()).map(pub));
+  }));
+
+  // ---------- driver profiles (sales tracking) ----------
+  const monthOf = (q) => (/^\d{4}-\d{2}$/.test(q || '') ? q : today().slice(0, 7));
+
+  r.get('/drivers/summary', requireAdmin, ah(async (req, res) => {
+    const month = monthOf(req.query.month);
+    const re = { $regex: `^${month}-` };
+    const [drivers, sales, pays, held] = await Promise.all([
+      User.find({ role: 'driver' }, 'name phone active vehicle').sort({ active: -1, name: 1 }).lean(),
+      Order.aggregate([
+        { $match: { status: 'delivered', delivered_on: re, driver: { $ne: null } } },
+        { $project: { driver: 1, total: 1, units: { $sum: '$items.qty' } } },
+        { $group: { _id: '$driver', orders: { $sum: 1 }, sales: { $sum: '$total' }, units: { $sum: '$units' } } },
+      ]),
+      Payment.aggregate([
+        { $match: { paid_on: re } },
+        { $group: { _id: { u: '$received_by', m: '$method' }, v: { $sum: '$amount' } } },
+      ]),
+      Payment.aggregate([
+        { $match: { method: 'cash', settled_at: null } },
+        { $group: { _id: '$received_by', v: { $sum: '$amount' } } },
+      ]),
+    ]);
+    const by = (rows) => new Map(rows.map((x) => [String(x._id), x]));
+    const s = by(sales); const h = by(held);
+    const pay = new Map();
+    for (const p of pays) {
+      const k = String(p._id.u); const e = pay.get(k) || { cash: 0, transfer: 0 };
+      e[p._id.m] = round2((e[p._id.m] || 0) + p.v); pay.set(k, e);
+    }
+    res.json({
+      month,
+      drivers: drivers.map((d) => {
+        const k = String(d._id); const x = s.get(k) || {};
+        return {
+          id: k, name: d.name, phone: d.phone, active: d.active, vehicle: d.vehicle || null,
+          orders: x.orders || 0, units: x.units || 0, sales: round2(x.sales || 0),
+          cash: pay.get(k)?.cash || 0, transfer: pay.get(k)?.transfer || 0, cash_held: round2(h.get(k)?.v || 0),
+        };
+      }),
+    });
+  }));
+
+  // admin: any driver; driver: only their own profile
+  r.get('/drivers/:uid/profile', ah(async (req, res) => {
+    const uid = req.params.uid === 'me' ? req.user.id : id(req.params.uid);
+    if (req.user.role !== 'admin' && uid !== req.user.id) throw new HttpError(403, 'غير مسموح');
+    const d = await User.findById(uid, 'name phone role active vehicle area joined_on notes created_at').lean();
+    if (!d) throw new HttpError(404, 'المستخدم غير موجود');
+    const month = monthOf(req.query.month);
+    const re = { $regex: `^${month}-` };
+    const driver = new mongoose.Types.ObjectId(uid);
+    const [orders, days, pays, held, life, products] = await Promise.all([
+      Order.find({ driver, status: 'delivered', delivered_on: re }, 'number customer total delivered_on items coupons_used empties_collected')
+        .populate('customer', 'name code district').sort({ delivered_on: -1, _id: -1 }).lean(),
+      Payment.aggregate([
+        { $match: { received_by: driver, paid_on: re } },
+        { $group: { _id: { d: '$paid_on', m: '$method' }, v: { $sum: '$amount' } } },
+      ]),
+      Payment.aggregate([{ $match: { received_by: driver, paid_on: re } }, { $group: { _id: '$method', v: { $sum: '$amount' } } }]),
+      Payment.aggregate([{ $match: { received_by: driver, method: 'cash', settled_at: null } }, { $group: { _id: null, v: { $sum: '$amount' } } }]),
+      Order.aggregate([
+        { $match: { driver, status: 'delivered' } },
+        { $group: { _id: null, orders: { $sum: 1 }, sales: { $sum: '$total' }, first: { $min: '$delivered_on' } } },
+      ]),
+      Order.aggregate([
+        { $match: { driver, status: 'delivered', delivered_on: re } }, { $unwind: '$items' },
+        { $group: { _id: '$items.name', qty: { $sum: '$items.qty' }, value: { $sum: '$items.line_total' } } }, { $sort: { qty: -1 } },
+      ]),
+    ]);
+    const daily = new Map();
+    const day = (k) => { if (!daily.has(k)) daily.set(k, { date: k, orders: 0, units: 0, sales: 0, cash: 0, transfer: 0 }); return daily.get(k); };
+    for (const o of orders) {
+      const x = day(o.delivered_on);
+      x.orders++; x.units += o.items.reduce((a, i) => a + i.qty, 0); x.sales = round2(x.sales + o.total);
+    }
+    for (const p of days) { const x = day(p._id.d); x[p._id.m] = round2((x[p._id.m] || 0) + p.v); }
+    const payBy = Object.fromEntries(pays.map((p) => [p._id, round2(p.v)]));
+    const sales = round2(orders.reduce((a, o) => a + o.total, 0));
+    const collected = round2((payBy.cash || 0) + (payBy.transfer || 0));
+    res.json({
+      driver: {
+        id: String(d._id), name: d.name, phone: d.phone, role: d.role, active: d.active, vehicle: d.vehicle || null,
+        area: d.area || null, joined_on: d.joined_on || (d.created_at || '').slice(0, 10) || null, notes: d.notes || null,
+      },
+      month,
+      totals: {
+        orders: orders.length, sales, collected, cash: payBy.cash || 0, transfer: payBy.transfer || 0,
+        credit: round2(Math.max(0, sales - collected)),
+        units: orders.reduce((a, o) => a + o.items.reduce((b, i) => b + i.qty, 0), 0),
+        gallons: orders.reduce((a, o) => a + o.items.filter((i) => i.returnable).reduce((b, i) => b + i.qty, 0), 0),
+        empties: orders.reduce((a, o) => a + (o.empties_collected || 0), 0),
+        coupons_used: orders.reduce((a, o) => a + (o.coupons_used || 0), 0),
+        customers: new Set(orders.map((o) => String(o.customer?._id || o.customer))).size,
+        days_worked: new Set(orders.map((o) => o.delivered_on)).size,
+        cash_held: round2(held[0]?.v || 0),
+      },
+      lifetime: { orders: life[0]?.orders || 0, sales: round2(life[0]?.sales || 0), first: life[0]?.first || null },
+      products: products.map((p) => ({ name: p._id, qty: p.qty, value: round2(p.value) })),
+      days: [...daily.values()].sort((a, b) => (a.date < b.date ? 1 : -1)),
+      orders: orders.slice(0, 100).map((o) => ({
+        id: String(o._id), number: o.number, total: o.total, delivered_on: o.delivered_on,
+        customer_id: o.customer?._id ? String(o.customer._id) : null, customer_name: o.customer?.name || null,
+        district: o.customer?.district || null, units: o.items.reduce((a, i) => a + i.qty, 0),
+      })),
+    });
   }));
 
   r.post('/users', requireAdmin, ah(async (req, res) => {
@@ -744,6 +886,8 @@ export function apiRouter() {
     const u = await User.create({
       name: str(req.body.name, 'الاسم', { max: 100, required: true }), phone,
       role: req.body.role === 'admin' ? 'admin' : 'driver',
+      vehicle: str(req.body.vehicle, 'المركبة', { max: 80 }) || undefined,
+      joined_on: ymd(req.body.joined_on, 'تاريخ الالتحاق') || today(),
       password_hash: await hashPassword(password), active: true, created_at: now(),
     });
     res.status(201).json({ id: String(u._id) });
@@ -753,6 +897,16 @@ export function apiRouter() {
     const uid = id(req.params.id);
     const set = {};
     if (req.body.name != null) set.name = str(req.body.name, 'الاسم', { max: 100, required: true });
+    if (req.body.phone != null) {
+      const phone = normPhone(req.body.phone);
+      if (!phone) throw new HttpError(400, 'رقم الجوال مطلوب');
+      if (await User.exists({ phone, _id: { $ne: uid } })) throw new HttpError(409, 'الرقم مستخدم');
+      set.phone = phone;
+    }
+    for (const [k, label, max] of [['vehicle', 'المركبة', 80], ['area', 'منطقة التوصيل', 120], ['notes', 'ملاحظات', 500]]) {
+      if (req.body[k] != null) set[k] = str(req.body[k], label, { max }) || '';
+    }
+    if (req.body.joined_on != null) set.joined_on = ymd(req.body.joined_on, 'تاريخ الالتحاق') || '';
     if (req.body.active != null) {
       if (uid === req.user.id && !req.body.active) throw new HttpError(400, 'لا يمكنك إيقاف حسابك');
       set.active = !!req.body.active;

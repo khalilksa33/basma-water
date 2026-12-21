@@ -1,6 +1,8 @@
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { api, useApi, useSubmit, sar, fmt, Loading, ErrorBox, Badge, todayRiyadh } from '../lib.jsx';
 import { translate as t } from '../i18n.jsx';
+import { ProductImg, resizeImage } from '../art.jsx';
 
 export function Products() {
   const [rows, reload, error] = useApi('/products');
@@ -10,7 +12,7 @@ export function Products() {
   if (!rows) return <Loading />;
   return (
     <div className="stack">
-      <div className="actions"><button className="btn primary" onClick={() => setEdit({ sku: '', name: '', unit_price: '', unit_cost: '', returnable: false, active: true })}>{t('+ صنف')}</button></div>
+      <div className="actions"><button className="btn primary" onClick={() => setEdit({ sku: '', name: '', unit_price: '', unit_cost: '', returnable: false, active: true, size: '', description: '' })}>{t('+ صنف')}</button></div>
       {edit && <ProductForm p={edit} onDone={() => { setEdit(null); reload(); }} />}
       {adjust && <AdjustForm p={adjust} onDone={() => { setAdjust(null); reload(); }} />}
       <table className="tbl">
@@ -18,7 +20,7 @@ export function Products() {
         <tbody>
           {rows.map((p) => (
             <tr key={p.id} className={p.active ? '' : 'muted'}>
-              <td>{p.name}<div className="muted small">{p.sku}{p.returnable ? ` · ${t('مسترجع')}` : ''}</div></td>
+              <td><div className="prow"><ProductImg p={p} className="thumb" /><div>{p.name}<div className="muted small">{p.sku}{p.size ? ` · ${p.size}` : ''}{p.returnable ? ` · ${t('مسترجع')}` : ''}</div></div></div></td>
               <td>{sar(p.unit_price)}</td><td>{sar(p.unit_cost)}</td>
               <td>{p.unit_price > 0 ? `${Math.round(((p.unit_price - p.unit_cost) / p.unit_price) * 100)}%` : '—'}</td>
               <td className={p.stock < 0 ? 'neg' : ''}>{fmt(p.stock)}</td>
@@ -48,11 +50,39 @@ function ProductForm({ p, onDone }) {
         <label>{t('سعر البيع')}<input type="number" step="0.01" required value={f.unit_price} onChange={set('unit_price')} /></label>
         <label>{t('تكلفة الوحدة')}<input type="number" step="0.01" value={f.unit_cost} onChange={set('unit_cost')} /></label>
       </div>
+      <div className="row2">
+        <label>{t('الحجم')}<input value={f.size || ''} onChange={set('size')} placeholder={t('مثال: 18.9 لتر')} /></label>
+        <label>{t('وصف قصير (يظهر للعملاء)')}<input value={f.description || ''} onChange={set('description')} maxLength="300" /></label>
+      </div>
       <label className="check"><input type="checkbox" checked={!!f.returnable} onChange={set('returnable')} /> {t('جالون مسترجع (تتبع الفوارغ)')}</label>
       <label className="check"><input type="checkbox" checked={!!f.active} onChange={set('active')} /> {t('نشط')}</label>
+      {p.id ? <ProductPhoto p={p} /> : <p className="muted small">{t('احفظ الصنف أولًا ثم أضف صورته.')}</p>}
       <ErrorBox error={error} />
       <div className="actions"><button className="btn primary" disabled={busy}>{t('حفظ')}</button><button type="button" className="btn" onClick={onDone}>{t('إلغاء')}</button></div>
     </form>
+  );
+}
+
+function ProductPhoto({ p }) {
+  const [url, setUrl] = useState(p.image_url);
+  const [upload, busy, error] = useSubmit(async (file) => {
+    const data = await resizeImage(file);
+    const r = await api('PUT', `/products/${p.id}/image`, { data });
+    setUrl(r.image_url);
+  });
+  const [remove, busy2, error2] = useSubmit(async () => { await api('DELETE', `/products/${p.id}/image`); setUrl(null); });
+  return (
+    <div className="photo-edit">
+      <ProductImg p={{ ...p, image_url: url }} className="big" />
+      <div className="stack">
+        <label className="btn">{url ? t('تغيير الصورة') : t('رفع صورة')}
+          <input type="file" accept="image/*" hidden onChange={(e) => e.target.files[0] && upload(e.target.files[0])} />
+        </label>
+        {url && <button type="button" className="link" disabled={busy2} onClick={() => remove()}>{t('حذف الصورة')}</button>}
+        <p className="muted small">{busy ? t('جارٍ الرفع…') : t('صورة مربعة بخلفية فاتحة تظهر أفضل. بدون صورة يظهر رسم للمنتج.')}</p>
+        <ErrorBox error={error || error2} />
+      </div>
+    </div>
   );
 }
 
@@ -231,7 +261,7 @@ function UsersPanel() {
         <div className="list">
           {rows.map((u) => (
             <div key={u.id} className={`item ${u.active ? '' : 'muted'}`}>
-              <div><strong>{u.name}</strong> <span className="muted small">{u.phone}</span> <Badge tone={u.role === 'admin' ? 'blue' : 'gray'}>{u.role === 'admin' ? t('إدارة') : t('سائق')}</Badge></div>
+              <div>{u.role === 'driver' ? <Link to={`/admin/drivers/${u.id}`}><strong>{u.name}</strong></Link> : <strong>{u.name}</strong>} <span className="muted small">{u.phone}</span> <Badge tone={u.role === 'admin' ? 'blue' : 'gray'}>{u.role === 'admin' ? t('إدارة') : t('سائق')}</Badge></div>
               <div className="item-end">
                 <button className="link small" onClick={() => reset(u)}>{t('كلمة المرور')}</button>
                 <button className="link small" onClick={() => toggle(u)}>{u.active ? t('إيقاف') : t('تفعيل')}</button>

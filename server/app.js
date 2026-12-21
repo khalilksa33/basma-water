@@ -27,7 +27,12 @@ export function createApp() {
     },
   }));
   const smallJson = express.json({ limit: '200kb' });
-  app.use((req, res, next) => (req.path === '/api/admin/import' ? next() : smallJson(req, res, next)));
+  const imageJson = express.json({ limit: '1mb' });
+  app.use((req, res, next) => {
+    if (req.path === '/api/admin/import') return next();
+    if (/^\/api\/products\/[a-f0-9]{24}\/image$/.test(req.path)) return imageJson(req, res, next);
+    return smallJson(req, res, next);
+  });
   app.use(cookieParser());
   app.use((req, res, next) => loadUser(req, res, next).catch(next));
 

@@ -10,6 +10,11 @@ const UserSchema = new Schema({
   password_hash: { type: String, required: true },
   role: { type: String, enum: ['admin', 'driver'], default: 'driver' },
   active: { type: Boolean, default: true },
+  // driver profile
+  vehicle: String, // e.g. "Hilux — أ ب ج 1234"
+  area: String, // districts usually covered
+  joined_on: String,
+  notes: String,
   created_at: String,
 });
 
@@ -36,6 +41,12 @@ const ProductSchema = new Schema({
   unit_cost: money,
   returnable: { type: Boolean, default: false },
   active: { type: Boolean, default: true },
+  size: String, // e.g. "18.9 لتر"
+  description: String,
+  // photo, resized in the browser; served from /api/public/products/:id/image
+  image: { type: Buffer, select: false },
+  image_type: String,
+  image_v: String,
 });
 
 const OrderItemSchema = new Schema({
