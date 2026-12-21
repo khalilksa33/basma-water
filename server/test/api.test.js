@@ -194,6 +194,88 @@ test('customers by product: cards, type filter, per-product figures and Excel st
   assert.equal(moved.data.type, 'home');
 });
 
+test('coupon booklets: sell, deliver with coupons, bundle on delivery, cancel restores', { skip }, async () => {
+  const a = client();
+  await a('POST', '/api/auth/login', { phone: '0500000001', password: 'admin-pass' });
+  const b = await a('POST', '/api/bundles', { name: 'دفتر 10 كوبونات + 2 مجانًا', coupons: 10, free_bottles: 2, price: 50 });
+  assert.equal(b.status, 201, JSON.stringify(b.data));
+  const c = await a('POST', '/api/customers', { name: 'بيت الكوبونات', phone: '0557000001' });
+
+  // over the counter: 12 coupons credited, 50 billed, 30 paid in cash
+  const sold = await a('POST', `/api/customers/${c.data.id}/coupons/sell`, { bundle_id: b.data.id, payment: { method: 'cash', amount: 30 } });
+  assert.equal(sold.status, 201, JSON.stringify(sold.data));
+  let cust = (await a('GET', `/api/customers/${c.data.id}`)).data;
+  assert.equal(cust.coupons, 12);
+  assert.equal(cust.balance, 20);
+
+  // 5 gallons + 1 carton: gallons come off the coupons, carton is billed
+  const o = await a('POST', '/api/orders', { customer_id: c.data.id, items: [{ product_id: ids.water, qty: 5 }, { product_id: ids.carton, qty: 1 }] });
+  const del = await a('POST', `/api/orders/${o.data.id}/deliver`, { use_coupons: true, payment: { method: 'credit' } });
+  assert.equal(del.status, 200, JSON.stringify(del.data));
+  assert.equal(del.data.coupons_used, 5);
+  assert.equal(del.data.total, 3.5);
+  cust = (await a('GET', `/api/customers/${c.data.id}`)).data;
+  assert.equal(cust.coupons, 7);
+  assert.equal(cust.balance, 23.5);
+  assert.equal(cust.coupon_entries.length, 2);
+
+  // cancelling gives the coupons back
+  assert.equal((await a('POST', `/api/orders/${o.data.id}/cancel`)).status, 200);
+  assert.equal((await a('GET', `/api/customers/${c.data.id}`)).data.coupons, 12);
+
+  // adjust cannot go below zero
+  assert.equal((await a('POST', `/api/customers/${c.data.id}/coupons/adjust`, { qty: -20, note: 'x' })).status, 400);
+  assert.equal((await a('POST', `/api/customers/${c.data.id}/coupons/adjust`, { qty: -2, note: 'تصحيح' })).status, 200);
+
+  // public: cart + booklet + weekly subscription in one go, then tracking
+  const p = client();
+  const cat = await p('GET', '/api/public/catalog');
+  assert.equal(cat.data.bundles.length, 1);
+  const web = await p('POST', '/api/public/order', {
+    name: 'عميل الموقع', phone: '0557000002', district: 'النرجس', items: [{ product_id: ids.water, qty: 4 }],
+    bundle_id: b.data.id, every_days: 7,
+  });
+  assert.equal(web.status, 201, JSON.stringify(web.data));
+  assert.equal(web.data.due, 74);
+  const tr = await p('GET', `/api/public/track?number=${web.data.number}&phone=0557000002`);
+  assert.equal(tr.data.status, 'new');
+  assert.equal((await p('GET', `/api/public/track?number=${web.data.number}&phone=0557000009`)).status, 404);
+
+  // deliver selling the requested booklet: the 4 gallons come off the new coupons, 50 is due
+  const order = (await a('GET', '/api/orders?status=open')).data.find((x) => x.number === web.data.number);
+  assert.equal(order.bundle_request.id, b.data.id);
+  const d2 = await a('POST', `/api/orders/${order.id}/deliver`, { sell_bundle: true, payment: { method: 'transfer' } });
+  assert.equal(d2.status, 200, JSON.stringify(d2.data));
+  assert.equal(d2.data.coupons_used, 4);
+  assert.equal(d2.data.due, 50);
+  const wc = (await a('GET', `/api/customers/${order.customer_id}`)).data;
+  assert.equal(wc.coupons, 8);
+  assert.equal(wc.balance, 0);
+  assert.equal(wc.subscriptions[0].status, 'pending');
+});
+
+test('subscriptions create due orders once and move the next date on', { skip }, async () => {
+  const a = client();
+  await a('POST', '/api/auth/login', { phone: '0500000001', password: 'admin-pass' });
+  const c = await a('POST', '/api/customers', { name: 'مكتب الاشتراك', phone: '0557000003' });
+  const s = await a('POST', '/api/subscriptions', { customer_id: c.data.id, product_id: ids.water, qty: 6, every_days: 7, next_date: '2020-01-01', driver_id: ids.driver });
+  assert.equal(s.status, 201, JSON.stringify(s.data));
+  const r1 = await a('POST', '/api/subscriptions/run');
+  assert.ok(r1.data.created >= 1);
+  const r2 = await a('POST', '/api/subscriptions/run');
+  assert.equal(r2.data.created, 0);
+  const orders = (await a('GET', '/api/orders?status=open')).data.filter((o) => o.customer_id === c.data.id);
+  assert.equal(orders.length, 1);
+  assert.equal(orders[0].source, 'subscription');
+  assert.equal(orders[0].status, 'assigned');
+  const sub = (await a('GET', '/api/subscriptions')).data.find((x) => x.id === s.data.id);
+  assert.ok(sub.next_date > '2020-01-01');
+  assert.equal((await a('PUT', `/api/subscriptions/${s.data.id}`, { status: 'paused' })).status, 200);
+  const dash = await a('GET', '/api/dashboard');
+  assert.ok(dash.data.subscriptions.pending >= 1);
+});
+
+
 test('first-run setup: needs the code, creates up to 5 users with an admin first, then locks', { skip }, async () => {
   const code = 'TEST-SETUP-CODE';
   process.env.SETUP_CODE_SHA256 = (await import('node:crypto')).createHash('sha256').update(code).digest('hex');

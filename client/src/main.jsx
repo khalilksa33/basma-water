@@ -12,6 +12,7 @@ import { OrdersList, NewOrder, OrderDetail } from './pages/Orders.jsx';
 import { CustomersList, CustomerDetail, Debts } from './pages/Customers.jsx';
 import { Products, Purchases, Expenses, Cash, Users, Reports } from './pages/Admin.jsx';
 import { DriverHome, DriverDelivery, DriverCash } from './pages/Driver.jsx';
+import { Bundles, Subscriptions } from './pages/Plans.jsx';
 
 function RequireRole({ role }) {
   const { user } = useAuth();
@@ -42,7 +43,8 @@ function Shell({ links }) {
 }
 
 const adminLinks = [
-  ['/admin', 'الرئيسية'], ['/admin/orders', 'الطلبات'], ['/admin/customers', 'العملاء'], ['/admin/debts', 'الآجل'],
+  ['/admin', 'الرئيسية'], ['/admin/orders', 'الطلبات'], ['/admin/customers', 'العملاء'], ['/admin/subscriptions', 'الاشتراكات'],
+  ['/admin/offers', 'العروض والكوبونات'], ['/admin/debts', 'الآجل'],
   ['/admin/cash', 'الكاش'], ['/admin/products', 'المخزون'], ['/admin/purchases', 'المشتريات'],
   ['/admin/expenses', 'المصروفات'], ['/admin/reports', 'التقارير'], ['/admin/users', 'المستخدمون'],
 ];
@@ -63,6 +65,8 @@ function App() {
           <Route path="customers" element={<CustomersList />} />
           <Route path="customers/:id" element={<CustomerDetail />} />
           <Route path="debts" element={<Debts />} />
+          <Route path="subscriptions" element={<Subscriptions />} />
+          <Route path="offers" element={<Bundles />} />
           <Route path="cash" element={<Cash />} />
           <Route path="products" element={<Products />} />
           <Route path="purchases" element={<Purchases />} />

@@ -4,6 +4,7 @@ import {
   api, useApi, useSubmit, sar, fmt, Loading, ErrorBox, Badge, levelTone, levelLabel, statusLabel, statusTone, telLink, waLink, todayRiyadh,
 } from '../lib.jsx';
 import { translate as t } from '../i18n.jsx';
+import { CustomerCoupons, CustomerSubscriptions } from './Plans.jsx';
 
 const STATUS_LABEL = { paid: 'مسدّد', none: '—', ok: 'ضمن المهلة', yellow: 'أكثر من أسبوع', orange: 'أسبوعان فأكثر', red: '30 يوم فأكثر' };
 const TYPE_LABEL = { home: 'منزل', company: 'شركة' };
@@ -215,6 +216,7 @@ export function CustomerDetail() {
   const reminder = `السلام عليكم ${c.name}، نذكّركم بالمبلغ المستحق لمياه بسمة: ${c.balance} ريال. شاكرين لكم.`; // customers get Arabic
   const statement = [
     ...c.orders.filter((o) => o.status === 'delivered').map((o) => ({ key: `o${o.id}`, date: o.delivered_on, label: t('طلب {n}', { n: o.number }), debit: o.total, to: `/admin/orders/${o.id}` })),
+    ...(c.coupon_entries || []).filter((e) => e.type === 'sale' && e.amount > 0).map((e) => ({ key: `c${e.id}`, date: e.date, label: t('دفتر كوبونات: {n}', { n: e.note || '' }), debit: e.amount })),
     ...c.payments.map((p) => ({ key: `p${p.id}`, date: p.paid_on, label: `${t('دفعة {m}', { m: p.method === 'cash' ? t('كاش') : t('تحويل') })}${p.reference ? ` (${p.reference})` : ''}`, credit: p.amount, pid: p.id })),
   ].sort((a, b) => String(a.date).localeCompare(String(b.date)));
   let running = 0;
@@ -228,6 +230,7 @@ export function CustomerDetail() {
           <div className="stat"><div className="stat-label">{t('المدفوع')}</div><div className="stat-value">{sar(c.paid)}</div></div>
           <div className="stat"><div className="stat-label">{t('المتبقي')}</div><div className={`stat-value ${c.balance > 0 ? 'neg' : ''}`}>{sar(c.balance)}</div></div>
           <div className="stat"><div className="stat-label">{t('فوارغ عنده')}</div><div className="stat-value">{c.empties_held}</div></div>
+          <div className="stat"><div className="stat-label">{t('كوبونات متبقية')}</div><div className="stat-value pos">{c.coupons}</div></div>
         </div>
         {c.balance > 0 && <p><Badge tone={levelTone[c.level]}>{t('آخر سحب قبل {n} يوم · {level}', { n: c.days_since, level: levelLabel[c.level] })}</Badge></p>}
         <div className="actions">
@@ -243,6 +246,8 @@ export function CustomerDetail() {
       </div>
       {mode === 'pay' && <PaymentForm customer={c} onSaved={() => { setMode(null); reload(); }} />}
       {mode === 'edit' && <CustomerForm initial={c} onSaved={() => { setMode(null); reload(); }} />}
+      <CustomerCoupons c={c} onChanged={reload} />
+      <CustomerSubscriptions c={c} onChanged={reload} />
       <h3>{t('كشف الحساب')}</h3>
       <ErrorBox error={delErr} />
       {statement.length === 0 ? <p className="muted">{t('لا توجد حركات')}</p> : (

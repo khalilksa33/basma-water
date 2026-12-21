@@ -5,11 +5,12 @@ import mongoose from 'mongoose';
 import { ah, HttpError, int, num, str, ymd, now, today, round2, normPhone } from './util.js';
 import { requireUser, requireAdmin, setSession, clearSession, hashPassword, checkPassword } from './auth.js';
 import {
-  Customer, Expense, Order, Payment, Product, Purchase, StockMovement, User,
+  Bundle, CouponEntry, Customer, Expense, Order, Payment, Product, Purchase, StockMovement, Subscription, User,
 } from './models.js';
 import {
   settings, customerBalances, agingLevel, createOrder, deliverOrder, cancelOrder,
   findOrCreateCustomer, nextCustomerCode, stockLevels, importData, EMPTY_BALANCE, productStats, guessCustomerType,
+  sellBundle, runSubscriptions, SUB_DAYS, addDays,
 } from './services.js';
 import { withTxn } from './db.js';
 
@@ -30,8 +31,27 @@ const pub = (doc) => {
 const customerOut = (c) => ({
   id: String(c._id), code: c.code, name: c.name, type: c.type || 'home', phone: c.phone || null, district: c.district || null,
   address: c.address || null, map_url: c.map_url || null, empties_held: c.empties_held || 0,
-  notes: c.notes || null, created_at: c.created_at,
+  coupons: c.coupons || 0, notes: c.notes || null, created_at: c.created_at,
 });
+
+const bundleOut = (b) => ({
+  id: String(b._id), name: b.name, name_en: b.name_en || null, coupons: b.coupons, free_bottles: b.free_bottles || 0,
+  price: b.price, public: b.public !== false, active: b.active !== false,
+  per_gallon: b.coupons + (b.free_bottles || 0) ? round2(b.price / (b.coupons + (b.free_bottles || 0))) : null,
+});
+
+function subOut(x) {
+  const c = x.customer && typeof x.customer === 'object' && x.customer._id ? x.customer : null;
+  const p = x.product && typeof x.product === 'object' && x.product._id ? x.product : null;
+  return {
+    id: String(x._id), status: x.status, source: x.source, qty: x.qty, every_days: x.every_days,
+    next_date: x.next_date || null, last_order_on: x.last_order_on || null, notes: x.notes || null,
+    customer_id: String(c ? c._id : x.customer), customer_name: c?.name, customer_code: c?.code, customer_phone: c?.phone || null,
+    district: c?.district || null, customer_coupons: c?.coupons ?? null,
+    product_id: String(p ? p._id : x.product), product_name: p?.name, unit_price: p?.unit_price ?? null,
+    driver_id: x.driver ? String(x.driver._id || x.driver) : null, driver_name: x.driver?.name || null,
+  };
+}
 
 function orderOut(o) {
   const c = o.customer && typeof o.customer === 'object' && o.customer._id ? o.customer : null;
@@ -40,18 +60,22 @@ function orderOut(o) {
     id: String(o._id), number: o.number, status: o.status, source: o.source, total: o.total,
     scheduled_for: o.scheduled_for || null, delivered_on: o.delivered_on || null, delivered_at: o.delivered_at || null,
     empties_collected: o.empties_collected || 0, notes: o.notes || null, created_at: o.created_at,
+    coupons_used: o.coupons_used || 0, subscription_id: o.subscription ? String(o.subscription) : null,
+    bundle_request: o.bundle_request && o.bundle_request._id ? bundleOut(o.bundle_request) : null,
+    customer_coupons: c?.coupons ?? null,
     customer_id: String(c ? c._id : o.customer),
     customer_name: c?.name, customer_phone: c?.phone || null, district: c?.district || null,
     address: c?.address || null, map_url: c?.map_url || null, empties_held: c?.empties_held ?? null,
     driver_id: d ? String(d._id) : (o.driver ? String(o.driver) : null), driver_name: d?.name || null,
     items: (o.items || []).map((i) => ({
       id: String(i._id), product_id: String(i.product), name: i.name, qty: i.qty,
-      unit_price: i.unit_price, line_total: i.line_total, returnable: !!i.returnable,
+      unit_price: i.unit_price, line_total: i.line_total, returnable: !!i.returnable, coupon_qty: i.coupon_qty || 0,
     })),
   };
 }
 
-const CUSTOMER_FIELDS = 'name phone district address map_url empties_held';
+const CUSTOMER_FIELDS = 'name phone district address map_url empties_held coupons';
+const BUNDLE_FIELDS = 'name name_en coupons free_bottles price public active';
 
 export function apiRouter() {
   const r = express.Router();
@@ -75,6 +99,19 @@ export function apiRouter() {
     const rows = await Product.find({ active: true }, 'name unit_price').sort({ sku: 1 }).lean();
     res.json(rows.map((p) => ({ id: String(p._id), name: p.name, unit_price: p.unit_price })));
   }));
+  r.get('/public/catalog', ah(async (_req, res) => {
+    const [products, bundles] = await Promise.all([
+      Product.find({ active: true }, 'name unit_price returnable').sort({ sku: 1 }).lean(),
+      Bundle.find({ active: true, public: true }).sort({ price: 1 }).lean(),
+    ]);
+    res.json({
+      products: products.map((p) => ({ id: String(p._id), name: p.name, unit_price: p.unit_price, returnable: !!p.returnable })),
+      bundles: bundles.map(bundleOut),
+      frequencies: SUB_DAYS,
+      districts: (await Customer.distinct('district')).filter(Boolean).sort().slice(0, 300),
+    });
+  }));
+
   const publicLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 5, standardHeaders: true, legacyHeaders: false });
   r.post('/public/order', publicLimiter, ah(async (req, res) => {
     if (req.body.website) return res.json({ ok: true }); // honeypot
@@ -83,16 +120,57 @@ export function apiRouter() {
     if (!phone || !/^05\d{8}$/.test(phone)) throw new HttpError(400, 'رقم الجوال غير صالح (05XXXXXXXX)');
     const district = str(req.body.district, 'الحي', { max: 120, required: true });
     const address = str(req.body.address, 'العنوان', { max: 255 });
-    const product_id = id(req.body.product_id, 'الصنف');
-    const qty = int(req.body.qty, 'الكمية', { min: 1 });
-    if (qty > 500) throw new HttpError(400, 'للكميات الكبيرة تواصل معنا عبر الواتساب');
+    // cart: items[] (older form: product_id + qty)
+    const raw = Array.isArray(req.body.items) ? req.body.items : (req.body.product_id ? [{ product_id: req.body.product_id, qty: req.body.qty }] : []);
+    const items = raw.filter((i) => Number(i?.qty) > 0).slice(0, 20)
+      .map((i) => ({ product_id: id(i.product_id, 'الصنف'), qty: int(i.qty, 'الكمية', { min: 1 }) }));
+    if (items.reduce((a, i) => a + i.qty, 0) > 500) throw new HttpError(400, 'للكميات الكبيرة تواصل معنا عبر الواتساب');
+    let bundle = null;
+    if (req.body.bundle_id) {
+      bundle = await Bundle.findOne({ _id: id(req.body.bundle_id, 'العرض'), active: true, public: true }).lean();
+      if (!bundle) throw new HttpError(400, 'العرض غير موجود');
+    }
+    const every = req.body.every_days ? Number(req.body.every_days) : 0;
+    if (every && !SUB_DAYS.includes(every)) throw new HttpError(400, 'مدة التكرار غير صالحة');
+    // a booklet alone still needs a delivery: send its gallons (the coupons cover them)
+    if (!items.length && bundle) {
+      const gallon = await Product.findOne({ active: true, returnable: true }).sort({ sku: 1 }).lean();
+      if (gallon) items.push({ product_id: String(gallon._id), qty: Math.min(2, bundle.coupons + (bundle.free_bottles || 0)) });
+    }
+    if (!items.length) throw new HttpError(400, 'أضف صنفًا واحدًا على الأقل');
+    if (every && items.length !== 1) throw new HttpError(400, 'الاشتراك الدوري لصنف واحد فقط');
+
     const customer_id = await withTxn((session) => findOrCreateCustomer({ name, phone, district, address }, session));
     const oid = await createOrder({
-      customer_id, items: [{ product_id, qty }], source: 'web',
-      notes: str(req.body.notes, 'الملاحظات', { max: 500 }),
+      customer_id, items, source: 'web', notes: str(req.body.notes, 'الملاحظات', { max: 500 }),
     });
+    if (bundle) await Order.updateOne({ _id: oid }, { $set: { bundle_request: bundle._id } });
+    if (every) {
+      // starts after this first order; the office confirms it (pending → active)
+      await Subscription.create({
+        customer: customer_id, product: items[0].product_id, qty: items[0].qty, every_days: every,
+        next_date: addDays(today(), every), status: 'pending', source: 'web', created_at: now(),
+      });
+    }
     const order = await Order.findById(oid, 'number total').lean();
-    res.status(201).json({ number: order.number, total: order.total });
+    res.status(201).json({
+      number: order.number, total: order.total, bundle_price: bundle?.price || 0,
+      due: round2(order.total + (bundle?.price || 0)), every_days: every || null,
+    });
+  }));
+
+  // Track an order with its number and the phone it was placed with
+  const trackLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 30, standardHeaders: true, legacyHeaders: false });
+  r.get('/public/track', trackLimiter, ah(async (req, res) => {
+    const number = String(req.query.number || '').trim().toUpperCase();
+    const phone = normPhone(req.query.phone);
+    if (!/^B-\d{1,8}$/.test(number) || !phone) throw new HttpError(400, 'أدخل رقم الطلب ورقم الجوال');
+    const o = await Order.findOne({ number }).populate('customer', 'phone coupons').lean();
+    if (!o || o.customer?.phone !== phone) throw new HttpError(404, 'لم نجد طلبًا بهذا الرقم والجوال');
+    res.json({
+      number: o.number, status: o.status, scheduled_for: o.scheduled_for || null, delivered_on: o.delivered_on || null,
+      total: o.total, items: o.items.map((i) => ({ name: i.name, qty: i.qty })), coupons: o.customer?.coupons || 0,
+    });
   }));
 
   // ---------- first-run setup: create up to 5 users (the first is the admin) ----------
@@ -148,6 +226,16 @@ export function apiRouter() {
     const salesAgg = async (from, to) => (await Order.aggregate([
       { $match: range(from, to) }, { $group: { _id: null, v: { $sum: '$total' }, n: { $sum: 1 } } },
     ]))[0] || { v: 0, n: 0 };
+    const couponAgg = async (from, to) => (await CouponEntry.aggregate([
+      { $match: { type: 'sale', date: { $gte: from, $lte: to } } }, { $group: { _id: null, v: { $sum: '$amount' }, n: { $sum: 1 } } },
+    ]))[0] || { v: 0, n: 0 };
+    const [cpDay, cpMonth, cpOut, subsDue, subsPending, subsActive] = await Promise.all([
+      couponAgg(t, t), couponAgg(monthStart, t),
+      Customer.aggregate([{ $match: { coupons: { $gt: 0 } } }, { $group: { _id: null, v: { $sum: '$coupons' }, n: { $sum: 1 } } }]),
+      Subscription.countDocuments({ status: 'active', next_date: { $lte: t } }),
+      Subscription.countDocuments({ status: 'pending' }),
+      Subscription.countDocuments({ status: 'active' }),
+    ]);
     const [day, month, cogsRow, expRow, cashRow, payToday, payMonth] = await Promise.all([
       salesAgg(t, t), salesAgg(monthStart, t),
       Order.aggregate([{ $match: range(monthStart, t) }, { $unwind: '$items' },
@@ -170,11 +258,16 @@ export function apiRouter() {
       .sort((a, b) => (b.days_since ?? 0) - (a.days_since ?? 0));
     const top = withBal.filter((c) => c.billed > 0).sort((a, b) => b.billed - a.billed).slice(0, 5);
 
-    const monthSales = round2(month.v);
+    const monthSales = round2(month.v + cpMonth.v);
     const gross = round2(monthSales - (cogsRow[0]?.cost || 0));
     const expenses = round2(expRow[0]?.v || 0);
     res.json({
-      today: { sales: round2(day.v), orders: day.n, cash: pick(payToday, 'cash'), transfer: pick(payToday, 'transfer') },
+      coupons: {
+        outstanding: cpOut[0]?.v || 0, customers: cpOut[0]?.n || 0,
+        sold_today: round2(cpDay.v), sold_month: round2(cpMonth.v), booklets_month: cpMonth.n,
+      },
+      subscriptions: { active: subsActive, due: subsDue, pending: subsPending },
+      today: { sales: round2(day.v + cpDay.v), orders: day.n, cash: pick(payToday, 'cash'), transfer: pick(payToday, 'transfer') },
       month: {
         sales: monthSales, orders: month.n, gross_profit: gross, expenses, net_profit: round2(gross - expenses),
         cash: pick(payMonth, 'cash'), transfer: pick(payMonth, 'transfer'),
@@ -262,16 +355,23 @@ export function apiRouter() {
     const cid = id(req.params.id);
     const c = await Customer.findById(cid).lean();
     if (!c) throw new HttpError(404, 'العميل غير موجود');
-    const [orders, payments, balances, s] = await Promise.all([
-      Order.find({ customer: cid }, 'number status source total scheduled_for delivered_on created_at').sort({ _id: -1 }).limit(200).lean(),
+    const [orders, payments, balances, s, coupons, subs] = await Promise.all([
+      Order.find({ customer: cid }, 'number status source total scheduled_for delivered_on created_at coupons_used').sort({ _id: -1 }).limit(200).lean(),
       Payment.find({ customer: cid }).populate('received_by', 'name').sort({ _id: -1 }).limit(200).lean(),
       customerBalances(cid), settings(),
+      CouponEntry.find({ customer: cid }).populate('order', 'number').sort({ _id: -1 }).limit(200).lean(),
+      Subscription.find({ customer: cid, status: { $ne: 'cancelled' } }).populate('product', 'name unit_price').sort({ _id: -1 }).lean(),
     ]);
     const b = balances.get(cid) || EMPTY_BALANCE;
     res.json({
       ...customerOut(c), ...b, level: b.balance > 0 ? agingLevel(b.days_since, s) : 'ok',
       orders: orders.map((o) => ({ id: String(o._id), number: o.number, status: o.status, source: o.source, total: o.total,
-        scheduled_for: o.scheduled_for || null, delivered_on: o.delivered_on || null, created_at: o.created_at })),
+        scheduled_for: o.scheduled_for || null, delivered_on: o.delivered_on || null, created_at: o.created_at, coupons_used: o.coupons_used || 0 })),
+      coupon_entries: coupons.map((e) => ({
+        id: String(e._id), qty: e.qty, type: e.type, amount: e.amount || 0, date: e.date, note: e.note || null,
+        order_id: e.order ? String(e.order._id || e.order) : null, order_number: e.order?.number || null,
+      })),
+      subscriptions: subs.map(subOut),
       payments: payments.map((p) => ({
         id: String(p._id), amount: p.amount, method: p.method, reference: p.reference || null, paid_on: p.paid_on,
         order_id: p.order ? String(p.order) : null, received_by_name: p.received_by?.name || null,
@@ -321,12 +421,12 @@ export function apiRouter() {
     if (date) filter.$or = [{ scheduled_for: date }, { delivered_on: date }];
     if (req.query.driver_id && req.user.role === 'admin') filter.driver = id(req.query.driver_id, 'السائق');
     const rows = await Order.find(filter).sort({ _id: -1 }).limit(300)
-      .populate('customer', CUSTOMER_FIELDS).populate('driver', 'name').lean();
+      .populate('customer', CUSTOMER_FIELDS).populate('driver', 'name').populate('bundle_request', BUNDLE_FIELDS).lean();
     res.json(rows.map(orderOut));
   }));
 
   r.get('/orders/:id', ah(async (req, res) => {
-    const o = await Order.findById(id(req.params.id)).populate('customer', CUSTOMER_FIELDS).populate('driver', 'name').lean();
+    const o = await Order.findById(id(req.params.id)).populate('customer', CUSTOMER_FIELDS).populate('driver', 'name').populate('bundle_request', BUNDLE_FIELDS).lean();
     if (!o) throw new HttpError(404, 'الطلب غير موجود');
     const out = orderOut(o);
     if (req.user.role === 'driver' && out.driver_id !== req.user.id) throw new HttpError(403, 'هذا الطلب ليس لك');
@@ -381,7 +481,7 @@ export function apiRouter() {
   r.post('/orders/:id/deliver', ah(async (req, res) => {
     const result = await deliverOrder(id(req.params.id), {
       user: req.user, qtys: req.body.qtys, empties_collected: req.body.empties_collected,
-      payment: req.body.payment,
+      payment: req.body.payment, use_coupons: !!req.body.use_coupons, sell_bundle: !!req.body.sell_bundle,
       delivered_on: req.user.role === 'admin' ? ymd(req.body.delivered_on, 'التاريخ') : null,
     });
     res.json(result);
@@ -391,6 +491,105 @@ export function apiRouter() {
     await cancelOrder(id(req.params.id));
     res.json({ ok: true });
   }));
+
+  // ---------- offers / coupon booklets ----------
+  r.get('/bundles', ah(async (req, res) => {
+    const filter = req.user.role === 'admin' ? {} : { active: true };
+    res.json((await Bundle.find(filter).sort({ active: -1, price: 1 }).lean()).map(bundleOut));
+  }));
+
+  const bundleFields = (b) => {
+    const f = {
+      name: str(b.name, 'اسم العرض', { max: 120, required: true }),
+      name_en: str(b.name_en, 'الاسم بالإنجليزية', { max: 120 }) || undefined,
+      coupons: int(b.coupons, 'عدد الكوبونات', { min: 1 }),
+      free_bottles: int(b.free_bottles === '' || b.free_bottles == null ? 0 : b.free_bottles, 'العبوات المجانية'),
+      price: num(b.price, 'سعر العرض'),
+      public: b.public !== false, active: b.active !== false,
+    };
+    if (f.coupons > 1000) throw new HttpError(400, 'عدد الكوبونات غير صالح');
+    return f;
+  };
+  r.post('/bundles', requireAdmin, ah(async (req, res) => {
+    const b = await Bundle.create({ ...bundleFields(req.body), created_at: now() });
+    res.status(201).json({ id: String(b._id) });
+  }));
+  r.put('/bundles/:id', requireAdmin, ah(async (req, res) => {
+    const b = await Bundle.findByIdAndUpdate(id(req.params.id), { $set: bundleFields(req.body) });
+    if (!b) throw new HttpError(404, 'العرض غير موجود');
+    res.json({ ok: true });
+  }));
+
+  r.post('/customers/:id/coupons/sell', requireAdmin, ah(async (req, res) => {
+    const out = await sellBundle(id(req.params.id), {
+      bundle_id: id(req.body.bundle_id, 'العرض'), payment: req.body.payment, user: req.user,
+      date: ymd(req.body.date, 'التاريخ'),
+    });
+    res.status(201).json(out);
+  }));
+
+  r.post('/customers/:id/coupons/adjust', requireAdmin, ah(async (req, res) => {
+    const cid = id(req.params.id);
+    const qty = Number(req.body.qty);
+    if (!Number.isInteger(qty) || qty === 0 || Math.abs(qty) > 1000) throw new HttpError(400, 'الكمية غير صالحة');
+    const note = str(req.body.note, 'السبب', { max: 255, required: true });
+    await withTxn(async (session) => {
+      const opt = session ? { session } : {};
+      const cond = qty < 0 ? { _id: cid, coupons: { $gte: -qty } } : { _id: cid };
+      const r0 = await Customer.updateOne(cond, { $inc: { coupons: qty } }, opt);
+      if (!r0.matchedCount) throw new HttpError(400, 'رصيد الكوبونات لا يكفي');
+      await CouponEntry.create([{ customer: cid, qty, type: 'adjust', date: today(), note, created_by: req.user.id, created_at: now() }], opt);
+    });
+    res.json({ ok: true });
+  }));
+
+  // ---------- subscriptions (regular deliveries) ----------
+  r.get('/subscriptions', requireAdmin, ah(async (req, res) => {
+    const filter = ['pending', 'active', 'paused', 'cancelled'].includes(req.query.status) ? { status: req.query.status } : { status: { $ne: 'cancelled' } };
+    const rows = await Subscription.find(filter).populate('customer', 'code name phone district coupons')
+      .populate('product', 'name unit_price').populate('driver', 'name').sort({ next_date: 1 }).lean();
+    res.json(rows.map(subOut));
+  }));
+
+  const subFields = async (b, partial = false) => {
+    const f = {};
+    if (!partial || 'product_id' in b) {
+      f.product = id(b.product_id, 'الصنف');
+      if (!(await Product.exists({ _id: f.product }))) throw new HttpError(400, 'صنف غير موجود');
+    }
+    if (!partial || 'qty' in b) { f.qty = int(b.qty, 'الكمية', { min: 1 }); if (f.qty > 500) throw new HttpError(400, 'الكمية غير صالحة'); }
+    if (!partial || 'every_days' in b) {
+      f.every_days = Number(b.every_days);
+      if (!Number.isInteger(f.every_days) || f.every_days < 1 || f.every_days > 90) throw new HttpError(400, 'مدة التكرار غير صالحة');
+    }
+    if (!partial || 'next_date' in b) f.next_date = ymd(b.next_date, 'تاريخ التوصيل القادم') || today();
+    if ('driver_id' in b) f.driver = optId(b.driver_id, 'السائق');
+    if ('notes' in b) f.notes = str(b.notes, 'الملاحظات', { max: 500 });
+    if ('status' in b) {
+      if (!['pending', 'active', 'paused', 'cancelled'].includes(b.status)) throw new HttpError(400, 'الحالة غير صالحة');
+      f.status = b.status;
+    }
+    return f;
+  };
+
+  r.post('/subscriptions', requireAdmin, ah(async (req, res) => {
+    const customer = id(req.body.customer_id, 'العميل');
+    if (!(await Customer.exists({ _id: customer }))) throw new HttpError(404, 'العميل غير موجود');
+    const f = await subFields(req.body);
+    const sub = await Subscription.create({ status: 'active', ...f, customer, source: 'admin', created_at: now() });
+    res.status(201).json({ id: String(sub._id) });
+  }));
+
+  r.put('/subscriptions/:id', requireAdmin, ah(async (req, res) => {
+    const f = await subFields(req.body, true);
+    const unset = {};
+    if ('driver' in f && !f.driver) { delete f.driver; unset.driver = 1; }
+    const sub = await Subscription.findByIdAndUpdate(id(req.params.id), { $set: f, $unset: unset });
+    if (!sub) throw new HttpError(404, 'الاشتراك غير موجود');
+    res.json({ ok: true });
+  }));
+
+  r.post('/subscriptions/run', requireAdmin, ah(async (_req, res) => res.json(await runSubscriptions())));
 
   // ---------- payments ----------
   r.post('/payments', requireAdmin, ah(async (req, res) => {
@@ -572,18 +771,20 @@ export function apiRouter() {
   r.get('/reports/daily', requireAdmin, ah(async (req, res) => {
     const month = /^\d{4}-\d{2}$/.test(req.query.month || '') ? req.query.month : today().slice(0, 7);
     const re = { $regex: `^${month}-` };
-    const [sales, cogs, exp] = await Promise.all([
+    const [sales, cogs, exp, cps] = await Promise.all([
       Order.aggregate([{ $match: { status: 'delivered', delivered_on: re } },
         { $group: { _id: '$delivered_on', sales: { $sum: '$total' }, orders: { $sum: 1 } } }]),
       Order.aggregate([{ $match: { status: 'delivered', delivered_on: re } }, { $unwind: '$items' },
         { $group: { _id: '$delivered_on', cost: { $sum: { $multiply: ['$items.qty', '$items.unit_cost'] } } } }]),
       Expense.aggregate([{ $match: { date: re } }, { $group: { _id: '$date', v: { $sum: '$amount' } } }]),
+      CouponEntry.aggregate([{ $match: { type: 'sale', date: re } }, { $group: { _id: '$date', v: { $sum: '$amount' } } }]),
     ]);
     const days = new Map();
     const get = (d) => days.get(d) || days.set(d, { date: d, sales: 0, orders: 0, cost: 0, expenses: 0 }).get(d);
     for (const s of sales) Object.assign(get(s._id), { sales: round2(s.sales), orders: s.orders });
     for (const c of cogs) get(c._id).cost = round2(c.cost);
     for (const e of exp) get(e._id).expenses = round2(e.v);
+    for (const c of cps) { const d = get(c._id); d.coupons = round2(c.v); d.sales = round2(d.sales + c.v); }
     const rows = [...days.values()].sort((a, b) => a.date.localeCompare(b.date))
       .map((x) => ({ ...x, gross: round2(x.sales - x.cost), net: round2(x.sales - x.cost - x.expenses) }));
     res.json({ month, rows });

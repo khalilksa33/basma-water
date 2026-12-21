@@ -176,7 +176,7 @@ export function OrderDetail() {
         </div>
         <table className="tbl">
           <tbody>
-            {o.items.map((i) => <tr key={i.id}><td>{i.name}</td><td>{i.qty} × {sar(i.unit_price)}</td><td>{sar(i.line_total)}</td></tr>)}
+            {o.items.map((i) => <tr key={i.id}><td>{i.name}{i.coupon_qty > 0 && <div className="muted small">{t('🎟️ {n} بالكوبونات', { n: i.coupon_qty })}</div>}</td><td>{i.qty} × {sar(i.unit_price)}</td><td>{sar(i.line_total)}</td></tr>)}
             <tr className="sum"><td>{t('الإجمالي')}</td><td /><td>{sar(o.total)}</td></tr>
           </tbody>
         </table>
@@ -184,6 +184,8 @@ export function OrderDetail() {
           {t('المصدر: {v}', { v: sourceLabel[o.source] })} · {t('الموعد: {v}', { v: o.scheduled_for || '—' })}
           {o.delivered_on && ` · ${t('سُلِّم: {v}', { v: o.delivered_on })}`} · {t('فوارغ مستلمة: {n}', { n: o.empties_collected })} · {t('فوارغ عند العميل: {n}', { n: o.empties_held })}
         </p>
+        {o.bundle_request && <p>🎁 {t('طلب العميل العرض: {n} ({v})', { n: o.bundle_request.name, v: sar(o.bundle_request.price) })}</p>}
+        {o.source === 'subscription' && <p>🔁 {t('طلب من اشتراك دوري')}</p>}
         {o.notes && <p>📝 {o.notes}</p>}
         {o.payments.length > 0 && <p>{t('المدفوع: {v}', { v: o.payments.map((p) => `${sar(p.amount)} ${p.method === 'cash' ? t('كاش') : t('تحويل')}`).join('، ') })}</p>}
         {o.customer_balance > 0 && <p className="neg">{t('رصيد العميل المستحق: {v}', { v: sar(o.customer_balance) })}</p>}

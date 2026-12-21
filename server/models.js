@@ -23,6 +23,8 @@ const CustomerSchema = new Schema({
   address: String,
   map_url: String,
   empties_held: { type: Number, default: 0 },
+  // prepaid gallons left from coupon booklets (كوبونات)
+  coupons: { type: Number, default: 0 },
   notes: String,
   created_at: String,
 });
@@ -44,12 +46,13 @@ const OrderItemSchema = new Schema({
   unit_cost: money,
   line_total: money,
   returnable: { type: Boolean, default: false },
+  coupon_qty: { type: Number, default: 0 }, // units paid with prepaid coupons
 });
 
 const OrderSchema = new Schema({
   number: { type: String, required: true, unique: true },
   customer: { type: ObjectId, ref: 'Customer', required: true, index: true },
-  source: { type: String, enum: ['phone', 'whatsapp', 'web', 'walkin', 'excel'], default: 'phone' },
+  source: { type: String, enum: ['phone', 'whatsapp', 'web', 'walkin', 'excel', 'subscription'], default: 'phone' },
   status: { type: String, enum: ['new', 'assigned', 'delivered', 'cancelled'], default: 'new', index: true },
   driver: { type: ObjectId, ref: 'User', index: true },
   scheduled_for: String,
@@ -57,6 +60,9 @@ const OrderSchema = new Schema({
   delivered_at: String,
   total: money,
   empties_collected: { type: Number, default: 0 },
+  coupons_used: { type: Number, default: 0 },
+  subscription: { type: ObjectId, ref: 'Subscription', index: true },
+  bundle_request: { type: ObjectId, ref: 'Bundle' }, // offer the customer asked for (sold on delivery)
   notes: String,
   items: [OrderItemSchema],
   created_by: { type: ObjectId, ref: 'User' },
@@ -103,6 +109,47 @@ const ExpenseSchema = new Schema({
   created_at: String,
 });
 
+// Offers like Al Manhal's: a booklet of N coupons (+ free gallons) for a fixed price
+const BundleSchema = new Schema({
+  name: { type: String, required: true, trim: true },
+  name_en: String,
+  coupons: { type: Number, required: true },
+  free_bottles: { type: Number, default: 0 },
+  price: money,
+  public: { type: Boolean, default: true }, // shown on the public order page
+  active: { type: Boolean, default: true },
+  created_at: String,
+});
+
+// Coupon ledger: + sale/adjust, − use; customer.coupons is the running total
+const CouponEntrySchema = new Schema({
+  customer: { type: ObjectId, ref: 'Customer', required: true, index: true },
+  qty: { type: Number, required: true },
+  type: { type: String, enum: ['sale', 'use', 'adjust'], required: true },
+  amount: money, // SAR billed to the customer (sales only)
+  bundle: { type: ObjectId, ref: 'Bundle' },
+  order: { type: ObjectId, ref: 'Order', index: true },
+  date: { type: String, index: true },
+  note: String,
+  created_by: { type: ObjectId, ref: 'User' },
+  created_at: String,
+});
+
+// Regular delivery: every N days the system creates an order
+const SubscriptionSchema = new Schema({
+  customer: { type: ObjectId, ref: 'Customer', required: true, index: true },
+  product: { type: ObjectId, ref: 'Product', required: true },
+  qty: { type: Number, required: true },
+  every_days: { type: Number, required: true },
+  next_date: { type: String, index: true },
+  status: { type: String, enum: ['pending', 'active', 'paused', 'cancelled'], default: 'active', index: true },
+  source: { type: String, enum: ['admin', 'web'], default: 'admin' },
+  driver: { type: ObjectId, ref: 'User' },
+  last_order_on: String,
+  notes: String,
+  created_at: String,
+});
+
 const SettingSchema = new Schema({ key: { type: String, unique: true }, value: String });
 const CounterSchema = new Schema({ _id: String, seq: { type: Number, default: 0 } });
 
@@ -114,6 +161,9 @@ export const Payment = model('Payment', PaymentSchema);
 export const StockMovement = model('StockMovement', StockMovementSchema);
 export const Purchase = model('Purchase', PurchaseSchema);
 export const Expense = model('Expense', ExpenseSchema);
+export const Bundle = model('Bundle', BundleSchema);
+export const CouponEntry = model('CouponEntry', CouponEntrySchema);
+export const Subscription = model('Subscription', SubscriptionSchema);
 export const Setting = model('Setting', SettingSchema);
 export const Counter = model('Counter', CounterSchema);
 

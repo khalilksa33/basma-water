@@ -35,6 +35,14 @@ export default function Dashboard() {
         <Stat label={t('مديونية العملاء')} value={sar(d.total_debt)} to="/admin/debts" tone={d.total_debt > 0 ? 'neg' : ''} />
       </div>
 
+      <h3>{t('الكوبونات والاشتراكات')}</h3>
+      <div className="stats">
+        <Stat label={t('كوبونات لدى العملاء')} value={fmt(d.coupons.outstanding)} />
+        <Stat label={t('دفاتر مباعة هذا الشهر')} value={`${fmt(d.coupons.booklets_month)} · ${sar(d.coupons.sold_month)}`} to="/admin/offers" />
+        <Stat label={t('اشتراكات فعّالة')} value={fmt(d.subscriptions.active)} to="/admin/subscriptions" />
+        <Stat label={t('بانتظار التأكيد')} value={fmt(d.subscriptions.pending)} to="/admin/subscriptions?status=pending" tone={d.subscriptions.pending ? 'neg' : ''} />
+      </div>
+
       <h3>{t('المخزون')}</h3>
       <div className="stats">
         {d.products.map((p) => (

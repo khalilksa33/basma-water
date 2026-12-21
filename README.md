@@ -23,6 +23,19 @@ Arabic, right-to-left, built for phones. See [`docs/MVP.md`](docs/MVP.md) for th
 | `/admin/*` | admin | dashboard, orders, customers, debts, cash hand-over, stock, purchases, expenses, reports, users |
 | `/driver/*` | driver | today's deliveries, deliver (qty, empties, cash/transfer/credit), cash held |
 
+## Coupons, offers and subscriptions (ideas from Al Manhal's store)
+
+- **Offers / coupon booklets** (`/admin/offers`): e.g. "25 coupons + 2 free gallons" for a fixed price. Selling one
+  (customer page, or on delivery when the customer picked it on the website) adds the gallons to the customer's
+  prepaid balance and charges the price to their account.
+- **Deliveries with coupons**: the delivery form takes returnable items (gallons) off the customer's coupons first;
+  cancelling a delivered order gives them back. Every change is kept in a coupon ledger on the customer page.
+- **Subscriptions** (`/admin/subscriptions`): a product, quantity and frequency (weekly, 2 weeks, monthly). The server
+  creates the order for each due subscription every hour (one open order per subscription at most); website requests
+  arrive as "awaiting confirmation".
+- **Public page**: product catalogue with a cart, the public offers, delivery frequency, district suggestions and
+  order tracking by order number + mobile.
+
 ## Run locally
 
 ```bash

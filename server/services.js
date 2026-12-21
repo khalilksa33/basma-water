@@ -1,6 +1,8 @@
 import mongoose from 'mongoose';
 import { HttpError, now, today, round2, daysBetween, normPhone } from './util.js';
-import { Counter, Customer, Order, Payment, Product, Setting, StockMovement, User } from './models.js';
+import {
+  Bundle, Counter, CouponEntry, Customer, Order, Payment, Product, Setting, StockMovement, Subscription, User,
+} from './models.js';
 import { withTxn } from './db.js';
 
 const oid = (v) => new mongoose.Types.ObjectId(String(v));
@@ -34,15 +36,26 @@ export async function nextOrderNumber(session) {
 /** Map of customerId(string) → { billed, paid, balance, last_order, days_since, orders } */
 export async function customerBalances(customerId) {
   const match = customerId ? { customer: oid(customerId) } : {};
-  const [billed, paid] = await Promise.all([
+  const [billed, paid, coupons] = await Promise.all([
     Order.aggregate([
       { $match: { status: 'delivered', ...match } },
       { $group: { _id: '$customer', billed: { $sum: '$total' }, last_order: { $max: '$delivered_on' }, orders: { $sum: 1 } } },
     ]),
     Payment.aggregate([{ $match: match }, { $group: { _id: '$customer', paid: { $sum: '$amount' } } }]),
+    // coupon booklets are billed when sold
+    CouponEntry.aggregate([
+      { $match: { type: 'sale', amount: { $gt: 0 }, ...match } },
+      { $group: { _id: '$customer', billed: { $sum: '$amount' }, last: { $max: '$date' } } },
+    ]),
   ]);
   const map = new Map();
   for (const b of billed) map.set(String(b._id), { billed: b.billed, last_order: b.last_order, orders: b.orders, paid: 0 });
+  for (const c of coupons) {
+    const e = map.get(String(c._id)) || { billed: 0, last_order: null, orders: 0, paid: 0 };
+    e.billed += c.billed;
+    if (!e.last_order || c.last > e.last_order) e.last_order = c.last;
+    map.set(String(c._id), e);
+  }
   for (const p of paid) {
     const e = map.get(String(p._id)) || { billed: 0, last_order: null, orders: 0, paid: 0 };
     e.paid = p.paid;
@@ -129,11 +142,58 @@ export async function createOrder({ customer_id, items, source = 'phone', driver
   });
 }
 
+/** Credit a coupon booklet to a customer (inside the caller's transaction). Returns { credit, price }. */
+async function creditBundle({ customer, bundle_id, order = null, user = null, day, session }) {
+  if (!mongoose.isValidObjectId(bundle_id)) throw new HttpError(400, 'العرض غير موجود');
+  const bundle = await Bundle.findOne({ _id: bundle_id, active: true }, null, so(session)).lean();
+  if (!bundle) throw new HttpError(400, 'العرض غير موجود');
+  const credit = bundle.coupons + (bundle.free_bottles || 0);
+  await CouponEntry.create([{
+    customer, qty: credit, type: 'sale', amount: bundle.price, bundle: bundle._id, order: order || undefined,
+    date: day, note: bundle.name, created_by: user?.id || undefined, created_at: now(),
+  }], so(session));
+  await Customer.updateOne({ _id: customer }, { $inc: { coupons: credit } }, so(session));
+  return { credit, price: round2(bundle.price), name: bundle.name };
+}
+
+function recordPayment({ customer, order, payment, due, user, day, session }) {
+  const method = payment?.method || 'credit';
+  if (method === 'credit') return null;
+  if (!['cash', 'transfer'].includes(method)) throw new HttpError(400, 'طريقة الدفع غير صالحة');
+  const amount = payment.amount == null || payment.amount === '' ? due : round2(Number(payment.amount));
+  if (!Number.isFinite(amount) || amount < 0) throw new HttpError(400, 'المبلغ غير صالح');
+  if (amount <= 0) return null;
+  const ts = now();
+  return Payment.create([{
+    customer, order: order || undefined, amount, method,
+    reference: payment.reference || undefined, received_by: user.id, paid_on: day,
+    settled_at: method === 'transfer' || user.role === 'admin' ? ts : undefined, created_at: ts,
+  }], so(session));
+}
+
+/** Sell a coupon booklet over the counter (admin), with optional payment. */
+export async function sellBundle(customerId, { bundle_id, payment, user, date }) {
+  return withTxn(async (session) => {
+    if (!mongoose.isValidObjectId(customerId) || !(await Customer.exists({ _id: customerId }).session(session))) {
+      throw new HttpError(404, 'العميل غير موجود');
+    }
+    const day = date || today();
+    const r = await creditBundle({ customer: customerId, bundle_id, user, day, session });
+    await recordPayment({ customer: customerId, payment, due: r.price, user, day, session });
+    return r;
+  });
+}
+
 /**
- * Mark an order delivered: stock out, empties, optional payment.
+ * Mark an order delivered: stock out, empties, coupons, optional payment.
  * payment: { method: 'cash'|'transfer'|'credit', amount, reference }
+ * use_coupons: pay returnable items from the customer's prepaid coupons
+ * sell_bundle: sell the offer the customer asked for (order.bundle_request) with this delivery
  */
-export async function deliverOrder(orderId, { user, qtys = null, empties_collected = 0, payment = { method: 'credit' }, delivered_on = null }) {
+export async function deliverOrder(orderId, {
+  user, qtys = null, empties_collected = 0, payment = { method: 'credit' }, delivered_on = null,
+  use_coupons = false, sell_bundle = false,
+}) {
   return withTxn(async (session) => {
     const order = await Order.findById(orderId, null, so(session));
     if (!order) throw new HttpError(404, 'الطلب غير موجود');
@@ -141,7 +201,7 @@ export async function deliverOrder(orderId, { user, qtys = null, empties_collect
     if (order.status === 'delivered') throw new HttpError(409, 'الطلب مُسلَّم مسبقًا');
     if (order.status === 'cancelled') throw new HttpError(409, 'الطلب ملغي');
 
-    let items = order.items.map((i) => i.toObject());
+    let items = order.items.map((i) => ({ ...i.toObject(), coupon_qty: 0 }));
     if (qtys && typeof qtys === 'object') {
       for (const it of items) {
         const v = qtys[String(it._id)];
@@ -149,19 +209,45 @@ export async function deliverOrder(orderId, { user, qtys = null, empties_collect
         const q = Number(v);
         if (!Number.isInteger(q) || q < 0) throw new HttpError(400, 'الكمية غير صالحة');
         it.qty = q;
-        it.line_total = round2(q * it.unit_price);
       }
       items = items.filter((i) => i.qty > 0);
       if (!items.length) throw new HttpError(400, 'لا يمكن تسليم طلب بدون كميات — ألغِ الطلب بدلًا من ذلك');
     }
-    const total = round2(items.reduce((s, i) => s + i.line_total, 0));
     const empties = Number(empties_collected) || 0;
     if (!Number.isInteger(empties) || empties < 0) throw new HttpError(400, 'عدد الفوارغ غير صالح');
 
     const ts = now();
     const day = delivered_on || today();
+    let bundle = null;
+    if (sell_bundle) {
+      if (!order.bundle_request) throw new HttpError(400, 'لا يوجد عرض مطلوب في هذا الطلب');
+      bundle = await creditBundle({ customer: order.customer, bundle_id: order.bundle_request, order: order._id, user, day, session });
+    }
+
+    let coupons_used = 0;
+    if (use_coupons || bundle) {
+      const cust = await Customer.findById(order.customer, 'coupons', so(session)).lean();
+      let left = Math.max(0, cust?.coupons || 0);
+      for (const it of items) {
+        if (!it.returnable || left <= 0) continue;
+        it.coupon_qty = Math.min(it.qty, left);
+        left -= it.coupon_qty;
+        coupons_used += it.coupon_qty;
+      }
+      if (coupons_used) {
+        const ok = await Customer.updateOne({ _id: order.customer, coupons: { $gte: coupons_used } }, { $inc: { coupons: -coupons_used } }, so(session));
+        if (!ok.modifiedCount) throw new HttpError(409, 'رصيد الكوبونات تغيّر — حدّث الصفحة');
+        await CouponEntry.create([{
+          customer: order.customer, qty: -coupons_used, type: 'use', order: order._id, date: day,
+          created_by: user.id, created_at: ts,
+        }], so(session));
+      }
+    }
+    for (const it of items) it.line_total = round2((it.qty - it.coupon_qty) * it.unit_price);
+    const total = round2(items.reduce((s, i) => s + i.line_total, 0));
+
     // Status guard makes a double submit (two taps, two drivers) fail instead of delivering twice.
-    const set = { status: 'delivered', items, total, delivered_on: day, delivered_at: ts, empties_collected: empties };
+    const set = { status: 'delivered', items, total, delivered_on: day, delivered_at: ts, empties_collected: empties, coupons_used };
     if (!order.driver && user.role === 'driver') set.driver = user.id;
     const updated = await Order.findOneAndUpdate(
       { _id: order._id, status: { $in: ['new', 'assigned'] } },
@@ -175,20 +261,9 @@ export async function deliverOrder(orderId, { user, qtys = null, empties_collect
     if (returnableQty || empties) {
       await Customer.updateOne({ _id: order.customer }, { $inc: { empties_held: returnableQty - empties } }, so(session));
     }
-    const method = payment?.method || 'credit';
-    if (method !== 'credit') {
-      if (!['cash', 'transfer'].includes(method)) throw new HttpError(400, 'طريقة الدفع غير صالحة');
-      const amount = payment.amount == null || payment.amount === '' ? total : round2(Number(payment.amount));
-      if (!Number.isFinite(amount) || amount < 0) throw new HttpError(400, 'المبلغ غير صالح');
-      if (amount > 0) {
-        await Payment.create([{
-          customer: order.customer, order: order._id, amount, method,
-          reference: payment.reference || undefined, received_by: user.id, paid_on: day,
-          settled_at: method === 'transfer' || user.role === 'admin' ? ts : undefined, created_at: ts,
-        }], so(session));
-      }
-    }
-    return { total };
+    const due = round2(total + (bundle?.price || 0));
+    await recordPayment({ customer: order.customer, order: order._id, payment, due, user, day, session });
+    return { total, coupons_used, bundle_price: bundle?.price || 0, due };
   });
 }
 
@@ -205,6 +280,18 @@ export async function cancelOrder(orderId) {
       const returnableQty = order.items.filter((i) => i.returnable).reduce((s, i) => s + i.qty, 0);
       const delta = returnableQty - order.empties_collected;
       if (delta) await Customer.updateOne({ _id: order.customer }, { $inc: { empties_held: -delta } }, so(session));
+      // undo coupons used and any booklet sold with this order
+      const entries = await CouponEntry.find({ order: order._id }, 'qty', so(session)).lean();
+      const net = entries.reduce((a, e) => a + e.qty, 0);
+      if (entries.length) {
+        if (net > 0) {
+          const ok = await Customer.updateOne({ _id: order.customer, coupons: { $gte: net } }, { $inc: { coupons: -net } }, so(session));
+          if (!ok.modifiedCount) throw new HttpError(409, 'كوبونات هذا العرض استُخدمت في طلبات أخرى');
+        } else if (net < 0) {
+          await Customer.updateOne({ _id: order.customer }, { $inc: { coupons: -net } }, so(session));
+        }
+        await CouponEntry.deleteMany({ order: order._id }, so(session));
+      }
     }
     order.status = 'cancelled';
     await order.save(so(session));
@@ -281,4 +368,48 @@ export async function importData(data) {
     }
     return stats;
   });
+}
+
+export const SUB_DAYS = [7, 14, 30];
+
+export function addDays(ymdStr, n) {
+  const d = new Date(`${ymdStr}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+
+/**
+ * Create orders for active subscriptions that are due (next_date ≤ date) and move next_date on.
+ * Safe to run often and from several places: each subscription is claimed by its next_date.
+ */
+export async function runSubscriptions(date = today()) {
+  const due = await Subscription.find({ status: 'active', next_date: { $lte: date } }).lean();
+  const out = { created: 0, skipped: 0 };
+  for (const sub of due) {
+    let next = sub.next_date;
+    while (next <= date) next = addDays(next, sub.every_days);
+    const created = await withTxn(async (session) => {
+      const claimed = await Subscription.findOneAndUpdate(
+        { _id: sub._id, status: 'active', next_date: sub.next_date },
+        { $set: { next_date: next, last_order_on: date } }, { new: true, ...so(session) },
+      );
+      if (!claimed) return false;
+      // one open order per subscription is enough
+      if (await Order.exists({ subscription: sub._id, status: { $in: ['new', 'assigned'] } }).session(session)) return false;
+      const product = await Product.findOne({ _id: sub.product, active: true }, null, so(session)).lean();
+      if (!product) return false;
+      const qty = sub.qty;
+      await Order.create([{
+        number: await nextOrderNumber(session), customer: sub.customer, source: 'subscription', subscription: sub._id,
+        status: sub.driver ? 'assigned' : 'new', driver: sub.driver || undefined,
+        scheduled_for: sub.next_date < date ? date : sub.next_date,
+        total: round2(qty * product.unit_price), notes: sub.notes || undefined, created_at: now(),
+        items: [{ product: product._id, name: product.name, qty, unit_price: product.unit_price, unit_cost: product.unit_cost,
+          line_total: round2(qty * product.unit_price), returnable: !!product.returnable }],
+      }], so(session));
+      return true;
+    });
+    out[created ? 'created' : 'skipped']++;
+  }
+  return out;
 }
