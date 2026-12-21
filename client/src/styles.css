@@ -109,3 +109,4 @@ fieldset.card legend { padding: 0 .4rem; font-weight: 600; color: var(--ink); }
 .hero-lang .link { color: #fff; font-weight: 600; }
 .topbar .link + .link { margin-inline-start: .25rem; }
 [dir="ltr"] .tabs, [dir="ltr"] .content { text-align: left; }
+.public .card { position: relative; z-index: 1; }
