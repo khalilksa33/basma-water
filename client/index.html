@@ -1,15 +1,18 @@
 <!doctype html>
-<html lang="ar" dir="rtl">
+<html lang="ar" dir="rtl" translate="no" class="notranslate">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="theme-color" content="#0b5cab" />
+    <!-- The app has its own Arabic/English switch; Chrome's page translation rewrites the DOM under React and breaks it -->
+    <meta name="google" content="notranslate" />
     <link rel="icon" href="/favicon.svg" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <title>مياه بسمة</title>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root" translate="no"></div>
+    <noscript>يحتاج هذا التطبيق إلى تفعيل JavaScript — This app needs JavaScript enabled.</noscript>
     <script type="module" src="/src/main.jsx"></script>
   </body>
 </html>

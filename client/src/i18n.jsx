@@ -13,6 +13,9 @@ const EN = {
   'خروج': 'Sign out',
   'جارٍ التحميل…': 'Loading…',
   'حدث خطأ': 'Something went wrong',
+  'حدث خطأ في الصفحة': 'Something went wrong on this page',
+  'إذا كانت ترجمة Google في المتصفح مفعّلة لهذا الموقع فأوقفها — للتطبيق زر لغة خاص به.': "If Google Translate is on for this site in your browser, turn it off — the app has its own language button.",
+  'إعادة التحميل': 'Reload',
   'English': 'English',
   'العربية': 'العربية',
   'ر.س': 'SAR',
@@ -116,6 +119,7 @@ const EN = {
   'آخر سحب {d} ({n} يوم)': 'Last order {d} ({n} days)',
 
   // customers by product (Excel columns)
+  'تعديل العميل {code}': 'Edit customer {code}', 'إغلاق': 'Close',
   'منزل': 'Home', 'شركة': 'Company', 'كل العملاء': 'All customers', '← كل الأصناف': '← All products',
   'النوع': 'Type', 'كود العميل': 'Code', 'الموقع': 'Location',
   'مشتريات الصنف': 'Product purchases', 'إجمالي المشتريات': 'Total purchases', 'إجمالي المدفوع': 'Total paid',

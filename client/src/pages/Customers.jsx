@@ -73,8 +73,9 @@ function CustomerTable() {
   const type = params.get('type') || '';
   const [q, setQ] = useState(params.get('q') || '');
   const qs = new URLSearchParams({ ...(product !== 'all' && { product }), ...(type && { type }), ...(params.get('q') && { q: params.get('q') }) });
-  const [rows, , error] = useApi(`/customers?${qs}`);
+  const [rows, reload, error] = useApi(`/customers?${qs}`);
   const [cards] = useApi('/customers/by-product');
+  const [editing, setEditing] = useState(null);
   const nav = useNavigate();
   const isProduct = product !== 'all';
   const title = isProduct ? (cards?.products.find((p) => p.id === product)?.name || '…') : t('كل العملاء');
@@ -95,6 +96,13 @@ function CustomerTable() {
         <input placeholder={t('بحث بالاسم أو الجوال أو الحي')} value={q} onChange={(e) => setQ(e.target.value)} />
         <button className="btn">{t('بحث')}</button>
       </form>
+      {editing && (
+        <div className="stack" id="edit-customer">
+          <div className="item-head"><h3>{t('تعديل العميل {code}', { code: editing.code })}</h3>
+            <button type="button" className="link" onClick={() => setEditing(null)}>{t('إغلاق')}</button></div>
+          <CustomerForm key={editing.id} initial={editing} onSaved={() => { setEditing(null); reload(); }} />
+        </div>
+      )}
       <ErrorBox error={error} />
       {!rows ? <Loading /> : (
         <>
@@ -109,7 +117,7 @@ function CustomerTable() {
                   <th>{t('كود العميل')}</th><th>{t('اسم العميل')}</th><th>{t('النوع')}</th><th>{t('رقم الجوال')}</th><th>{t('الموقع')}</th>
                   {isProduct && <><th>{t('الكمية')}</th><th>{t('مشتريات الصنف')}</th></>}
                   <th>{t('إجمالي المشتريات')}</th><th>{t('إجمالي المدفوع')}</th><th>{t('المتبقي (المديونية)')}</th>
-                  <th>{t('آخر سحب')}</th><th>{t('أيام منذ آخر سحب')}</th><th>{t('حالة الآجل')}</th>
+                  <th>{t('آخر سحب')}</th><th>{t('أيام منذ آخر سحب')}</th><th>{t('حالة الآجل')}</th><th />
                 </tr>
               </thead>
               <tbody>
@@ -127,6 +135,10 @@ function CustomerTable() {
                     <td>{c.last_order || ''}</td>
                     <td>{c.days_since ?? ''}</td>
                     <td>{t(STATUS_LABEL[c.status] || '—')}</td>
+                    <td>
+                      <button type="button" className="xl-edit" title={t('تعديل')} aria-label={t('تعديل')}
+                        onClick={(e) => { e.stopPropagation(); setEditing(c); window.scrollTo({ top: 0, behavior: 'smooth' }); }}>✏️ {t('تعديل')}</button>
+                    </td>
                   </tr>
                 ))}
               </tbody>

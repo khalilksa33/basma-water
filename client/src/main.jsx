@@ -1,4 +1,4 @@
-import { StrictMode } from 'react';
+import { Component, StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter, Navigate, NavLink, Outlet, Route, Routes, useNavigate } from 'react-router-dom';
 import { AuthProvider, Loading, api, useAuth } from './lib.jsx';
@@ -83,10 +83,29 @@ function App() {
   );
 }
 
+/** Shows a message with a reload button instead of a blank page if anything crashes */
+class ErrorBoundary extends Component {
+  constructor(props) { super(props); this.state = { error: null }; }
+  static getDerivedStateFromError(error) { return { error }; }
+  componentDidCatch(error) { console.error(error); }
+  render() {
+    if (!this.state.error) return this.props.children;
+    return (
+      <div className="public"><main className="card narrow center stack" style={{ marginTop: '2rem' }}>
+        <h2>{t('حدث خطأ في الصفحة')}</h2>
+        <p className="muted">{t('إذا كانت ترجمة Google في المتصفح مفعّلة لهذا الموقع فأوقفها — للتطبيق زر لغة خاص به.')}</p>
+        <button className="btn primary" onClick={() => window.location.reload()}>{t('إعادة التحميل')}</button>
+      </main></div>
+    );
+  }
+}
+
 createRoot(document.getElementById('root')).render(
   <StrictMode>
-    <BrowserRouter>
-      <LangProvider><AuthProvider><App /></AuthProvider></LangProvider>
-    </BrowserRouter>
+    <ErrorBoundary>
+      <BrowserRouter>
+        <LangProvider><AuthProvider><App /></AuthProvider></LangProvider>
+      </BrowserRouter>
+    </ErrorBoundary>
   </StrictMode>,
 );
