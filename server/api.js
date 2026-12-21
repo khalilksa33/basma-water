@@ -9,7 +9,7 @@ import {
 } from './models.js';
 import {
   settings, customerBalances, agingLevel, createOrder, deliverOrder, cancelOrder,
-  findOrCreateCustomer, nextCustomerCode, stockLevels, importData, EMPTY_BALANCE,
+  findOrCreateCustomer, nextCustomerCode, stockLevels, importData, EMPTY_BALANCE, productStats, guessCustomerType,
 } from './services.js';
 import { withTxn } from './db.js';
 
@@ -28,7 +28,7 @@ const pub = (doc) => {
 };
 
 const customerOut = (c) => ({
-  id: String(c._id), code: c.code, name: c.name, phone: c.phone || null, district: c.district || null,
+  id: String(c._id), code: c.code, name: c.name, type: c.type || 'home', phone: c.phone || null, district: c.district || null,
   address: c.address || null, map_url: c.map_url || null, empties_held: c.empties_held || 0,
   notes: c.notes || null, created_at: c.created_at,
 });
@@ -191,6 +191,9 @@ export function apiRouter() {
   }));
 
   // ---------- customers ----------
+  /** Excel's "حالة الآجل": paid up, no orders yet, or the aging level */
+  const creditStatus = (b, s) => (b.balance <= 0 ? (b.orders ? 'paid' : 'none') : agingLevel(b.days_since, s));
+
   r.get('/customers', requireAdmin, ah(async (req, res) => {
     const q = str(req.query.q, 'q', { max: 60 });
     const filter = {};
@@ -201,16 +204,58 @@ export function apiRouter() {
       if (p && /^\d{3,}$/.test(p.replace(/^0/, ''))) or.push({ phone: new RegExp(escapeRe(p.replace(/^0/, ''))) });
       filter.$or = or;
     }
-    const [rows, balances, s] = await Promise.all([Customer.find(filter).limit(500).lean(), customerBalances(), settings()]);
+    if (req.query.type === 'home' || req.query.type === 'company') filter.type = req.query.type;
+    const productId = req.query.product ? id(req.query.product, 'الصنف') : null;
+    const [rows, balances, s, pstats] = await Promise.all([
+      Customer.find(filter).limit(1000).lean(), customerBalances(), settings(), productId ? productStats(productId) : null,
+    ]);
+    const byCustomer = pstats ? new Map(pstats.map((x) => [String(x._id.customer), x])) : null;
     rows.sort((a, b) => (Number(a.code.slice(1)) || 0) - (Number(b.code.slice(1)) || 0));
-    let out = rows.map((c) => {
-      const b = balances.get(String(c._id)) || EMPTY_BALANCE;
-      return { ...customerOut(c), ...b, level: b.balance > 0 ? agingLevel(b.days_since, s) : 'ok' };
-    });
+    let out = rows
+      .filter((c) => !byCustomer || byCustomer.has(String(c._id)))
+      .map((c) => {
+        const b = balances.get(String(c._id)) || EMPTY_BALANCE;
+        const ps = byCustomer?.get(String(c._id));
+        return {
+          ...customerOut(c), ...b,
+          level: b.balance > 0 ? agingLevel(b.days_since, s) : 'ok',
+          status: creditStatus(b, s),
+          ...(ps ? { product_qty: ps.qty, product_billed: ps.billed, product_last_order: ps.last, product_orders: ps.orders } : {}),
+        };
+      });
     if (req.query.debt === '1') {
       out = out.filter((c) => c.balance > 0).sort((a, b) => (b.days_since ?? 0) - (a.days_since ?? 0));
     }
     res.json(out);
+  }));
+
+  /** Cards for the customers section: one per product, with home/company counts and totals */
+  r.get('/customers/by-product', requireAdmin, ah(async (_req, res) => {
+    const [products, customers, stats, balances, s] = await Promise.all([
+      Product.find({}, 'sku name active').sort({ sku: 1 }).lean(),
+      Customer.find({}, 'type').lean(), productStats(), customerBalances(), settings(),
+    ]);
+    const typeOf = new Map(customers.map((c) => [String(c._id), c.type || 'home']));
+    const summarize = (ids) => {
+      const out = { customers: ids.length, home: 0, company: 0, debt: 0, yellow: 0, orange: 0, red: 0 };
+      for (const cid of ids) {
+        out[typeOf.get(cid) || 'home']++;
+        const b = balances.get(cid);
+        if (b && b.balance > 0) { out.debt += b.balance; out[agingLevel(b.days_since, s)] = (out[agingLevel(b.days_since, s)] || 0) + 1; }
+      }
+      out.debt = round2(out.debt);
+      delete out.ok;
+      return out;
+    };
+    const cards = products.map((p) => {
+      const rows = stats.filter((x) => String(x._id.product) === String(p._id));
+      return {
+        id: String(p._id), sku: p.sku, name: p.name, active: p.active,
+        qty: rows.reduce((a, x) => a + x.qty, 0), billed: round2(rows.reduce((a, x) => a + x.billed, 0)),
+        ...summarize(rows.map((x) => String(x._id.customer))),
+      };
+    });
+    res.json({ all: summarize([...typeOf.keys()]), products: cards });
   }));
 
   r.get('/customers/:id', requireAdmin, ah(async (req, res) => {
@@ -241,13 +286,14 @@ export function apiRouter() {
     address: str(body.address, 'العنوان', { max: 255 }) || undefined,
     map_url: str(body.map_url, 'رابط الموقع', { max: 500 }) || undefined,
     notes: str(body.notes, 'الملاحظات', { max: 2000 }) || undefined,
+    ...(body.type === 'home' || body.type === 'company' ? { type: body.type } : {}),
   });
 
   r.post('/customers', requireAdmin, ah(async (req, res) => {
     const f = customerFields(req.body);
     if (f.phone && await Customer.exists({ phone: f.phone })) throw new HttpError(409, 'يوجد عميل بنفس رقم الجوال');
     const c = await withTxn(async (session) => {
-      const [doc] = await Customer.create([{ ...f, code: await nextCustomerCode(session), created_at: now() }], session ? { session } : {});
+      const [doc] = await Customer.create([{ type: guessCustomerType(f.name), ...f, code: await nextCustomerCode(session), created_at: now() }], session ? { session } : {});
       return doc.toObject();
     });
     res.status(201).json(customerOut(c));

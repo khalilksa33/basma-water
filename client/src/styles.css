@@ -110,3 +110,31 @@ fieldset.card legend { padding: 0 .4rem; font-weight: 600; color: var(--ink); }
 .topbar .link + .link { margin-inline-start: .25rem; }
 [dir="ltr"] .tabs, [dir="ltr"] .content { text-align: left; }
 .public .card { position: relative; z-index: 1; }
+
+/* ---- Customers: product cards ---- */
+.pcards { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: .75rem; }
+.pcard { display: block; background: #fff; border: 1px solid var(--line); border-top: 5px solid var(--blue); border-radius: var(--radius);
+  padding: .9rem 1rem; color: var(--ink); box-shadow: 0 1px 2px #0000000d; }
+.pcard:hover { box-shadow: 0 4px 14px #0b5cab22; }
+.pcard-0 { border-top-color: #0b5cab; } .pcard-1 { border-top-color: #0D9488; } .pcard-2 { border-top-color: #b45309; } .pcard-3 { border-top-color: #7c3aed; }
+.pcard-all { border-top-color: #1B1F4B; background: #f8fafc; }
+.pcard-head { display: flex; justify-content: space-between; align-items: baseline; gap: .5rem; font-size: 1.05rem; }
+.pcard-big { font-size: 1.5rem; font-weight: 700; margin: .25rem 0; }
+.pcard-counts, .pcard-foot { display: flex; flex-wrap: wrap; gap: .35rem .9rem; font-size: .9rem; align-items: center; }
+.pcard-foot { margin-top: .5rem; padding-top: .5rem; border-top: 1px dashed var(--line); color: var(--muted); }
+.xl-dots { display: inline-flex; gap: .25rem; }
+.xl-dot { font-style: normal; min-width: 1.6rem; text-align: center; border-radius: 999px; padding: 0 .4rem; font-size: .8rem; font-weight: 700; }
+
+/* ---- Excel colour coding (sheet العملاء): exact workbook colours ---- */
+.xl-yellow { background: #FFE45C; color: #1F2937; }
+.xl-orange { background: #FFA94D; color: #1F2937; }
+.xl-red { background: #EF4444; color: #FFFFFF; }
+.xl-table { width: 100%; border-collapse: collapse; font-size: .88rem; background: #fff; white-space: nowrap; }
+.xl-table th { background: #1B1F4B; color: #fff; font-weight: 600; padding: .55rem .6rem; text-align: start; position: sticky; top: 0; }
+.xl-table td { padding: .5rem .6rem; border-bottom: 1px solid #d8dee8; border-inline-end: 1px solid #eef1f5; }
+.xl-row { cursor: pointer; }
+.xl-row td.xl-in { background: #E6F4FF; }                 /* entry columns, as in the workbook */
+.xl-row.xl-yellow td { background: #FFE45C; color: #1F2937; }
+.xl-row.xl-orange td { background: #FFA94D; color: #1F2937; }
+.xl-row.xl-red td { background: #EF4444; color: #FFFFFF; }
+.xl-row:hover td { filter: brightness(.96); }

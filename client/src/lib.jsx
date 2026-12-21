@@ -49,7 +49,7 @@ export function todayRiyadh() {
 
 const labels = (map) => new Proxy(map, { get: (m, k) => translate(m[k]) });
 export const statusLabel = labels({ new: 'جديد', assigned: 'مع السائق', delivered: 'مُسلَّم', cancelled: 'ملغي' });
-export const sourceLabel = labels({ phone: 'اتصال', whatsapp: 'واتساب', web: 'الموقع', walkin: 'مباشر', excel: 'إكسل' });
+export const sourceLabel = labels({ phone: 'اتصال', whatsapp: 'واتساب', web: 'الموقع الإلكتروني', walkin: 'مباشر', excel: 'إكسل' });
 export const levelLabel = labels({ ok: 'ضمن المهلة', yellow: 'أكثر من أسبوع', orange: 'أسبوعان فأكثر', red: '30 يوم فأكثر' });
 
 export const waLink = (phone, text = '') =>

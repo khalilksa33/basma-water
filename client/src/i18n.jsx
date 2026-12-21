@@ -24,7 +24,7 @@ const EN = {
 
   // statuses, sources, levels
   'جديد': 'New', 'مع السائق': 'With driver', 'مُسلَّم': 'Delivered', 'ملغي': 'Cancelled',
-  'اتصال': 'Phone call', 'واتساب': 'WhatsApp', 'الموقع': 'Website', 'مباشر': 'Walk-in', 'إكسل': 'Excel',
+  'اتصال': 'Phone call', 'واتساب': 'WhatsApp', 'الموقع الإلكتروني': 'Website', 'مباشر': 'Walk-in', 'إكسل': 'Excel',
   'ضمن المهلة': 'Within terms', 'أكثر من أسبوع': 'Over a week', 'أسبوعان فأكثر': 'Two weeks+', '30 يوم فأكثر': '30 days+',
   'كاش': 'Cash', 'تحويل': 'Transfer', 'آجل': 'Credit', 'سائق': 'Driver', 'إدارة': 'Admin',
 
@@ -114,6 +114,15 @@ const EN = {
   'إجمالي الآجل': 'Total credit', 'عدد العملاء': 'Customers',
   'الأقدم سحبًا أولًا. أصفر أكثر من 7 أيام، برتقالي 14، أحمر 30.': 'Oldest first. Yellow: over 7 days, orange: 14, red: 30.',
   'آخر سحب {d} ({n} يوم)': 'Last order {d} ({n} days)',
+
+  // customers by product (Excel columns)
+  'منزل': 'Home', 'شركة': 'Company', 'كل العملاء': 'All customers', '← كل الأصناف': '← All products',
+  'النوع': 'Type', 'كود العميل': 'Code', 'الموقع': 'Location',
+  'مشتريات الصنف': 'Product purchases', 'إجمالي المشتريات': 'Total purchases', 'إجمالي المدفوع': 'Total paid',
+  'المتبقي (المديونية)': 'Balance (owed)', 'آخر سحب': 'Last order', 'أيام منذ آخر سحب': 'Days since last order',
+  'حالة الآجل': 'Credit status', 'مسدّد': 'Paid up', '—': '—',
+  'ألوان الصفوف كما في ملف الإكسل: أصفر أكثر من 7 أيام، برتقالي 14 يومًا فأكثر، أحمر 30 يومًا فأكثر — للعملاء الذين عليهم مبالغ.':
+    'Row colours as in the Excel workbook: yellow over 7 days, orange 14 days or more, red 30 days or more — for customers who owe money.',
 
   // products / stock
   '+ صنف': '+ Product', 'البيع': 'Price', 'التكلفة': 'Cost', 'الهامش': 'Margin', 'جرد': 'Count',

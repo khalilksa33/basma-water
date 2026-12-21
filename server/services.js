@@ -56,6 +56,26 @@ export async function customerBalances(customerId) {
   return map;
 }
 
+// Business words in a name mean a company/establishment; anything else (بيت, a person's name) is a home.
+const COMPANY_WORDS = /(شركة|شركه|مؤسسة|مؤسسه|مشغل|محل|محطة|محطه|صيدلية|صيدليه|مركز|مطعم|مسجد|جامع|مطار|مكتب|مستشفى|مدرسة|مدرسه|فندق|ورشة|ورشه|بقالة|بقاله|سوبر|ماركت|مخبز|كافيه|استراحة|استراحه|company|est\.)/i;
+export const guessCustomerType = (name) => (COMPANY_WORDS.test(String(name || '')) ? 'company' : 'home');
+
+/** Per customer and product: qty, amount billed and last order date (delivered orders only). */
+export async function productStats(productId) {
+  const pipeline = [
+    { $match: { status: 'delivered' } },
+    { $unwind: '$items' },
+  ];
+  if (productId) pipeline.push({ $match: { 'items.product': new mongoose.Types.ObjectId(String(productId)) } });
+  pipeline.push({
+    $group: {
+      _id: { customer: '$customer', product: '$items.product' },
+      qty: { $sum: '$items.qty' }, billed: { $sum: '$items.line_total' }, last: { $max: '$delivered_on' }, orders: { $sum: 1 },
+    },
+  });
+  return Order.aggregate(pipeline);
+}
+
 export const EMPTY_BALANCE = { billed: 0, paid: 0, balance: 0, last_order: null, days_since: null, orders: 0 };
 
 export function agingLevel(days, s) {
@@ -198,7 +218,7 @@ export async function findOrCreateCustomer({ name, phone, district, address }, s
     if (existing) return String(existing._id);
   }
   const [c] = await Customer.create([{
-    code: await nextCustomerCode(session), name, phone: p || undefined, district, address, created_at: now(),
+    code: await nextCustomerCode(session), name, phone: p || undefined, district, address, created_at: now(), type: guessCustomerType(name),
   }], so(session));
   return String(c._id);
 }
@@ -214,7 +234,8 @@ export async function importData(data) {
     for (const c of data.customers) {
       if (!c.code) continue;
       const set = { name: c.name || c.code, phone: normPhone(c.phone) || undefined, district: c.district || undefined };
-      const r = await Customer.updateOne({ code: c.code }, { $set: set, $setOnInsert: { code: c.code, created_at: now() } }, { upsert: true, ...s });
+      const onInsert = { code: c.code, created_at: now(), type: ['home', 'company'].includes(c.type) ? c.type : guessCustomerType(c.name) };
+      const r = await Customer.updateOne({ code: c.code }, { $set: set, $setOnInsert: onInsert }, { upsert: true, ...s });
       if (r.upsertedCount) stats.customers++;
     }
     for (const p of data.products) {

@@ -1,36 +1,136 @@
 import { useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
-  api, useApi, useSubmit, sar, Loading, ErrorBox, Badge, levelTone, levelLabel, statusLabel, statusTone, telLink, waLink, todayRiyadh,
+  api, useApi, useSubmit, sar, fmt, Loading, ErrorBox, Badge, levelTone, levelLabel, statusLabel, statusTone, telLink, waLink, todayRiyadh,
 } from '../lib.jsx';
 import { translate as t } from '../i18n.jsx';
 
+const STATUS_LABEL = { paid: 'مسدّد', none: '—', ok: 'ضمن المهلة', yellow: 'أكثر من أسبوع', orange: 'أسبوعان فأكثر', red: '30 يوم فأكثر' };
+const TYPE_LABEL = { home: 'منزل', company: 'شركة' };
+
+/** Customers section: one card per product (plus all customers); a card opens the Excel-style table */
 export function CustomersList() {
-  const [q, setQ] = useState('');
-  const [query, setQuery] = useState('');
-  const [rows, reload, error] = useApi(`/customers${query ? `?q=${encodeURIComponent(query)}` : ''}`);
+  const [params] = useSearchParams();
+  return params.get('product') ? <CustomerTable /> : <CustomerCards />;
+}
+
+function CardCounts({ c }) {
+  return (
+    <div className="pcard-counts">
+      <span>🏠 {t('منزل')} {c.home}</span>
+      <span>🏢 {t('شركة')} {c.company}</span>
+      {(c.yellow || c.orange || c.red) ? (
+        <span className="xl-dots">
+          {c.yellow ? <i className="xl-dot xl-yellow" title={t('أكثر من أسبوع')}>{c.yellow}</i> : null}
+          {c.orange ? <i className="xl-dot xl-orange" title={t('أسبوعان فأكثر')}>{c.orange}</i> : null}
+          {c.red ? <i className="xl-dot xl-red" title={t('30 يوم فأكثر')}>{c.red}</i> : null}
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
+function CustomerCards() {
+  const [d, , error] = useApi('/customers/by-product');
   const [adding, setAdding] = useState(false);
+  const nav = useNavigate();
+  if (error) return <ErrorBox error={error} />;
+  if (!d) return <Loading />;
   return (
     <div className="stack">
-      <form className="actions" onSubmit={(e) => { e.preventDefault(); setQuery(q.trim()); }}>
+      <div className="actions">
+        <button type="button" className="btn primary" onClick={() => setAdding(!adding)}>{t('+ عميل')}</button>
+      </div>
+      {adding && <CustomerForm onSaved={(c) => { setAdding(false); if (c?.id) nav(`/admin/customers/${c.id}`); }} />}
+      <div className="pcards">
+        {d.products.map((p, i) => (
+          <Link key={p.id} to={`/admin/customers?product=${p.id}`} className={`pcard pcard-${i % 4}`}>
+            <div className="pcard-head"><strong>{p.name}</strong><span className="muted small">{p.sku}</span></div>
+            <div className="pcard-big">{t('{n} عميل', { n: p.customers })}</div>
+            <CardCounts c={p} />
+            <div className="pcard-foot">
+              <span>{t('الكمية')}: {fmt(p.qty)}</span>
+              <span>{t('المبيعات')}: {sar(p.billed)}</span>
+              {p.debt > 0 && <span className="neg">{t('آجل')}: {sar(p.debt)}</span>}
+            </div>
+          </Link>
+        ))}
+        <Link to="/admin/customers?product=all" className="pcard pcard-all">
+          <div className="pcard-head"><strong>{t('كل العملاء')}</strong></div>
+          <div className="pcard-big">{t('{n} عميل', { n: d.all.customers })}</div>
+          <CardCounts c={d.all} />
+          <div className="pcard-foot">{d.all.debt > 0 && <span className="neg">{t('آجل')}: {sar(d.all.debt)}</span>}</div>
+        </Link>
+      </div>
+      <p className="muted small">{t('ألوان الصفوف كما في ملف الإكسل: أصفر أكثر من 7 أيام، برتقالي 14 يومًا فأكثر، أحمر 30 يومًا فأكثر — للعملاء الذين عليهم مبالغ.')}</p>
+    </div>
+  );
+}
+
+function CustomerTable() {
+  const [params, setParams] = useSearchParams();
+  const product = params.get('product');
+  const type = params.get('type') || '';
+  const [q, setQ] = useState(params.get('q') || '');
+  const qs = new URLSearchParams({ ...(product !== 'all' && { product }), ...(type && { type }), ...(params.get('q') && { q: params.get('q') }) });
+  const [rows, , error] = useApi(`/customers?${qs}`);
+  const [cards] = useApi('/customers/by-product');
+  const nav = useNavigate();
+  const isProduct = product !== 'all';
+  const title = isProduct ? (cards?.products.find((p) => p.id === product)?.name || '…') : t('كل العملاء');
+  const setP = (k, v) => { const p = new URLSearchParams(params); if (v) p.set(k, v); else p.delete(k); setParams(p); };
+  const counts = rows ? { home: rows.filter((r) => r.type === 'home').length, company: rows.filter((r) => r.type === 'company').length } : null;
+  return (
+    <div className="stack">
+      <div className="actions">
+        <Link className="btn" to="/admin/customers">{t('← كل الأصناف')}</Link>
+        <h2 style={{ margin: 0 }}>{title}</h2>
+      </div>
+      <div className="seg">
+        {[['', t('الكل')], ['home', `🏠 ${t('منزل')}`], ['company', `🏢 ${t('شركة')}`]].map(([v, l]) => (
+          <button key={v} type="button" className={type === v ? 'on' : ''} onClick={() => setP('type', v)}>{l}</button>
+        ))}
+      </div>
+      <form className="actions" onSubmit={(e) => { e.preventDefault(); setP('q', q.trim()); }}>
         <input placeholder={t('بحث بالاسم أو الجوال أو الحي')} value={q} onChange={(e) => setQ(e.target.value)} />
         <button className="btn">{t('بحث')}</button>
-        <button type="button" className="btn primary" onClick={() => setAdding(!adding)}>{t('+ عميل')}</button>
       </form>
-      {adding && <CustomerForm onSaved={() => { setAdding(false); reload(); }} />}
       <ErrorBox error={error} />
       {!rows ? <Loading /> : (
         <>
-          <p className="muted small">{t('{n} عميل', { n: rows.length })}</p>
-          <div className="list">
-            {rows.map((c) => (
-              <Link key={c.id} to={`/admin/customers/${c.id}`} className="item">
-                <div><strong>{c.name}</strong> <span className="muted small">{c.code} · {c.district || '—'} · {c.phone || t('بدون جوال')}</span></div>
-                <div className="item-end">
-                  {c.balance > 0 ? <strong className="neg">{sar(c.balance)}</strong> : <span className="muted small">{c.orders ? t('{n} طلب', { n: c.orders }) : ''}</span>}
-                </div>
-              </Link>
-            ))}
+          <p className="muted small">
+            {t('{n} عميل', { n: rows.length })}
+            {!type && counts ? ` · 🏠 ${counts.home} · 🏢 ${counts.company}` : ''}
+          </p>
+          <div className="scroll">
+            <table className="xl-table">
+              <thead>
+                <tr>
+                  <th>{t('كود العميل')}</th><th>{t('اسم العميل')}</th><th>{t('النوع')}</th><th>{t('رقم الجوال')}</th><th>{t('الموقع')}</th>
+                  {isProduct && <><th>{t('الكمية')}</th><th>{t('مشتريات الصنف')}</th></>}
+                  <th>{t('إجمالي المشتريات')}</th><th>{t('إجمالي المدفوع')}</th><th>{t('المتبقي (المديونية)')}</th>
+                  <th>{t('آخر سحب')}</th><th>{t('أيام منذ آخر سحب')}</th><th>{t('حالة الآجل')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((c) => (
+                  <tr key={c.id} className={`xl-row xl-${c.balance > 0 ? c.level : 'none'}`} onClick={() => nav(`/admin/customers/${c.id}`)}>
+                    <td className="xl-in">{c.code}</td>
+                    <td className="xl-in"><strong>{c.name}</strong></td>
+                    <td className="xl-in">{c.type === 'company' ? '🏢' : '🏠'} {t(TYPE_LABEL[c.type])}</td>
+                    <td className="xl-in" dir="ltr">{c.phone || ''}</td>
+                    <td className="xl-in">{c.district || ''}</td>
+                    {isProduct && <><td>{fmt(c.product_qty)}</td><td>{sar(c.product_billed)}</td></>}
+                    <td>{sar(c.billed)}</td>
+                    <td>{sar(c.paid)}</td>
+                    <td><strong>{sar(c.balance)}</strong></td>
+                    <td>{c.last_order || ''}</td>
+                    <td>{c.days_since ?? ''}</td>
+                    <td>{t(STATUS_LABEL[c.status] || '—')}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         </>
       )}
@@ -39,17 +139,21 @@ export function CustomersList() {
 }
 
 function CustomerForm({ initial, onSaved }) {
-  const [f, setF] = useState(initial || { name: '', phone: '', district: '', address: '', map_url: '', notes: '' });
+  const [f, setF] = useState(initial || { name: '', type: '', phone: '', district: '', address: '', map_url: '', notes: '' });
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
   const [submit, busy, error] = useSubmit(async (e) => {
     e.preventDefault();
-    if (initial) await api('PUT', `/customers/${initial.id}`, f);
-    else await api('POST', '/customers', f);
-    onSaved?.();
+    const saved = initial ? await api('PUT', `/customers/${initial.id}`, f) : await api('POST', '/customers', f);
+    onSaved?.(saved);
   });
   return (
     <form className="card form" onSubmit={submit}>
       <label>{t('الاسم')}<input required value={f.name || ''} onChange={set('name')} /></label>
+      <div className="seg">
+        {[['home', `🏠 ${t('منزل')}`], ['company', `🏢 ${t('شركة')}`]].map(([v, l]) => (
+          <button type="button" key={v} className={(f.type || (initial ? 'home' : '')) === v ? 'on' : ''} onClick={() => setF({ ...f, type: v })}>{l}</button>
+        ))}
+      </div>
       <label>{t('الجوال')}<input inputMode="tel" value={f.phone || ''} onChange={set('phone')} /></label>
       <label>{t('الحي')}<input value={f.district || ''} onChange={set('district')} /></label>
       <label>{t('العنوان')}<input value={f.address || ''} onChange={set('address')} /></label>
@@ -105,7 +209,7 @@ export function CustomerDetail() {
   return (
     <div className="stack">
       <div className="card">
-        <div className="item-head"><h2>{c.name}</h2><span className="muted">{c.code}</span></div>
+        <div className="item-head"><h2>{c.name}</h2><span className="muted">{c.code} · {c.type === 'company' ? '🏢' : '🏠'} {t(TYPE_LABEL[c.type] || 'منزل')}</span></div>
         <p>{c.district || '—'} {c.address && `· ${c.address}`} · {c.phone || t('بدون جوال')}</p>
         <div className="stats">
           <div className="stat"><div className="stat-label">{t('المسحوبات')}</div><div className="stat-value">{sar(c.billed)}</div></div>

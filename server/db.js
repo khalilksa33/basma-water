@@ -11,7 +11,19 @@ export async function connect(url = process.env.MONGO_URL || 'mongodb://127.0.0.
   txnSupported = Boolean(hello.setName);
   await Promise.all([User, Customer, Product, Order, Payment, StockMovement, Purchase, Expense, Setting].map((m) => m.init()));
   await ensureSettings();
+  await backfillCustomerTypes();
   return mongoose.connection;
+}
+
+/** Customers created before the home/company type existed get one guessed from their name (once). */
+async function backfillCustomerTypes() {
+  const { guessCustomerType } = await import('./services.js');
+  const missing = await Customer.find({ type: { $exists: false } }, { name: 1 }).lean();
+  if (!missing.length) return;
+  await Customer.bulkWrite(missing.map((c) => ({
+    updateOne: { filter: { _id: c._id, type: { $exists: false } }, update: { $set: { type: guessCustomerType(c.name) } } },
+  })));
+  console.log(`Set home/company type on ${missing.length} customers`);
 }
 
 export const disconnect = () => mongoose.disconnect();

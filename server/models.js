@@ -17,6 +17,8 @@ const CustomerSchema = new Schema({
   code: { type: String, required: true, unique: true },
   name: { type: String, required: true, trim: true },
   phone: { type: String, index: true },
+  // home (منزل) or company (شركة / منشأة); pre-filled from the name, editable
+  type: { type: String, enum: ['home', 'company'], default: 'home', index: true },
   district: String,
   address: String,
   map_url: String,

@@ -164,6 +164,36 @@ test('Excel import is idempotent and continues customer codes', { skip }, async 
   assert.ok(debts.data.some((x) => x.code === 's50' && x.balance === 841.5));
 });
 
+test('customers by product: cards, type filter, per-product figures and Excel status', { skip }, async () => {
+  const a = client();
+  await a('POST', '/api/auth/login', { phone: '0500000001', password: 'admin-pass' });
+  const co = await a('POST', '/api/customers', { name: 'شركة النخبة', phone: '0577777777' });
+  assert.equal(co.data.type, 'company');
+  const home = await a('POST', '/api/customers', { name: 'بيت الاختبار', phone: '0588888888', type: 'home' });
+  assert.equal(home.data.type, 'home');
+  const o = await a('POST', '/api/orders', { customer_id: co.data.id, items: [{ product_id: ids.carton, qty: 10 }] });
+  await a('POST', `/api/orders/${o.data.id}/deliver`, { delivered_on: '2026-01-01' });
+
+  const cards = await a('GET', '/api/customers/by-product');
+  assert.equal(cards.status, 200);
+  const carton = cards.data.products.find((p) => p.id === ids.carton);
+  assert.ok(carton.customers >= 1 && carton.company >= 1);
+  assert.ok(carton.red >= 1, 'old unpaid order counts as red');
+  assert.ok(cards.data.all.customers >= carton.customers);
+
+  const list = await a('GET', `/api/customers?product=${ids.carton}&type=company`);
+  const row = list.data.find((c) => c.id === co.data.id);
+  assert.equal(row.product_qty, 10);
+  assert.equal(row.product_billed, 35);
+  assert.equal(row.status, 'red');
+  assert.ok(list.data.every((c) => c.type === 'company'));
+  assert.ok(!(await a('GET', `/api/customers?product=${ids.carton}&type=home`)).data.some((c) => c.id === co.data.id));
+  assert.equal((await a('GET', `/api/customers?type=home`)).data.find((c) => c.id === home.data.id).status, 'none');
+
+  const moved = await a('PUT', `/api/customers/${co.data.id}`, { name: 'شركة النخبة', phone: '0577777777', type: 'home' });
+  assert.equal(moved.data.type, 'home');
+});
+
 test('first-run setup: needs the code, creates up to 5 users with an admin first, then locks', { skip }, async () => {
   const code = 'TEST-SETUP-CODE';
   process.env.SETUP_CODE_SHA256 = (await import('node:crypto')).createHash('sha256').update(code).digest('hex');
