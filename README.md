@@ -57,29 +57,15 @@ or pass `GHCR_TOKEN` (a `read:packages` token) to the deploy script.
 
 ### Kubernetes (production: the VPS's kubeadm cluster) — automatic
 
-Each push to `main`: tests (GitHub-hosted) → image on GHCR → **deploy** job on the self-hosted runner
-that lives on the VPS (label `basma-deploy`), which runs `deploy/apply.sh`: MongoDB
-(`deploy/k8s/basma.yaml`, data in `/var/lib/basma-water/mongo`), the API tests as a Job with the new
-image, and only then `deploy/k8s/app.yaml`. No inbound SSH is needed.
+Each push to `main`: tests → image on GHCR → **deploy** job, which SSHes into the VPS (like LazeezGo)
+and runs `deploy/apply.sh` there: MongoDB (`deploy/k8s/basma.yaml`, data in `/var/lib/basma-water/mongo`),
+the API tests as a Job with the new image, and only then `deploy/k8s/app.yaml`. If the VPS does not
+answer SSH, the job waits up to ~5 minutes; if it still fails, re-run the failed job.
 
 Public traffic reaches the app through the Caddy pod in the `lazeezgo` namespace (ports 80/443),
 which proxies `basmawater.net` to `basma-app.basma.svc.cluster.local:80`.
 
-**Runner lock-down** (this repository is public): `deploy/runner/install.sh` installs the runner as the
-unprivileged user `basma-runner`; a job-started hook on the server refuses every job that is not a push
-to `main` or a manual run (pull requests, including from forks, never run there); and its Kubernetes
-access is a ServiceAccount limited to the `basma` namespace (no exec, no other namespaces).
-Also keep *Settings → Actions → General → Approval for running fork pull request workflows* on
-"Require approval for all external contributors".
-
-Install / re-register the runner (token: *Settings → Actions → Runners → New self-hosted runner*):
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/khalilksa33/basma-water/main/deploy/runner/install.sh | sudo bash -s -- <TOKEN>
-```
-
-Fallback: the manual workflow "Deploy over SSH (fallback)" deploys over SSH with the `VPS_SSH_KEY` and
-`VPS_KNOWN_HOSTS` secrets.
+Repository secrets: `VPS_SSH_KEY` (key "github-actions-basma-deploy" on the VPS) and `VPS_KNOWN_HOSTS`.
 
 First admin: open `/setup` (needs the setup code) or
 `kubectl -n basma exec deploy/basma-app -- node server/scripts/create-admin.js "Name" 05XXXXXXXX 'password'`
