@@ -15,7 +15,7 @@ export function Products() {
       <div className="actions"><button className="btn primary" onClick={() => setEdit({ sku: '', name: '', unit_price: '', unit_cost: '', returnable: false, active: true, size: '', description: '' })}>{t('+ صنف')}</button></div>
       {edit && <ProductForm p={edit} onDone={() => { setEdit(null); reload(); }} />}
       {adjust && <AdjustForm p={adjust} onDone={() => { setAdjust(null); reload(); }} />}
-      <table className="tbl">
+      <div className="scroll"><table className="tbl">
         <thead><tr><th>{t('الصنف')}</th><th>{t('البيع')}</th><th>{t('التكلفة')}</th><th>{t('الهامش')}</th><th>{t('المخزون')}</th><th /></tr></thead>
         <tbody>
           {rows.map((p) => (
@@ -28,7 +28,7 @@ export function Products() {
             </tr>
           ))}
         </tbody>
-      </table>
+      </table></div>
       <p className="muted small">{t('التكلفة = سعر الشراء + التعبئة + النقل + العمالة للوحدة. تُستخدم لحساب الربح.')}</p>
     </div>
   );

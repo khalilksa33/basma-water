@@ -63,9 +63,9 @@ function Track() {
   );
 }
 
-function SiteNav() {
+function SiteNav({ offers }) {
   const [open, setOpen] = useState(false);
-  const links = [['#products', 'المنتجات'], ['#offers', 'العروض'], ['#how', 'كيف نخدمك'], ['#track', 'تتبّع الطلب'], ['#contact', 'تواصل معنا']];
+  const links = [['#products', 'المنتجات'], ...(offers ? [['#offers', 'العروض']] : []), ['#how', 'كيف نخدمك'], ['#track', 'تتبّع الطلب'], ['#contact', 'تواصل معنا']];
   useEffect(() => {
     const close = () => setOpen(false);
     window.addEventListener('hashchange', close);
@@ -132,7 +132,7 @@ export default function PublicOrder() {
 
   return (
     <div className="site" id="top">
-      <SiteNav />
+      <SiteNav offers={bundles.length > 0} />
 
       <section className="site-hero">
         <div className="wrap hero-grid">
