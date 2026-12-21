@@ -337,3 +337,4 @@ a.contact-card:hover { text-decoration: none; box-shadow: 0 10px 24px #0b5cab14;
 input[type="month"] { min-width: 11.5rem; }
 .site section[id] { scroll-margin-top: 70px; }
 .site { overflow-x: clip; }
+html, body { overflow-x: clip; }
