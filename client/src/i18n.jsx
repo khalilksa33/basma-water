@@ -1,0 +1,286 @@
+import { createContext, useContext, useEffect, useMemo, useState } from 'react';
+
+// Arabic is the source language: t('النص') returns the Arabic text, or its English translation
+// below when English is selected. {name} placeholders are filled from the second argument.
+const EN = {
+  // brand & shell
+  'مياه بسمة': 'Basma Water',
+  'بسمة': 'Basma',
+  '💧 بسمة': '💧 Basma',
+  '💧 مياه بسمة': '💧 Basma Water',
+  '+ طلب جديد': '+ New order',
+  'التسوية: {n}': 'Adjustment: {n}',
+  'خروج': 'Sign out',
+  'جارٍ التحميل…': 'Loading…',
+  'حدث خطأ': 'Something went wrong',
+  'English': 'English',
+  'العربية': 'العربية',
+  'ر.س': 'SAR',
+
+  // navigation
+  'الرئيسية': 'Home', 'الطلبات': 'Orders', 'العملاء': 'Customers', 'الآجل': 'Credit',
+  'الكاش': 'Cash', 'المخزون': 'Stock', 'المشتريات': 'Purchases', 'المصروفات': 'Expenses',
+  'التقارير': 'Reports', 'المستخدمون': 'Users', 'توصيلاتي': 'My deliveries', 'الكاش معي': 'My cash',
+
+  // statuses, sources, levels
+  'جديد': 'New', 'مع السائق': 'With driver', 'مُسلَّم': 'Delivered', 'ملغي': 'Cancelled',
+  'اتصال': 'Phone call', 'واتساب': 'WhatsApp', 'الموقع': 'Website', 'مباشر': 'Walk-in', 'إكسل': 'Excel',
+  'ضمن المهلة': 'Within terms', 'أكثر من أسبوع': 'Over a week', 'أسبوعان فأكثر': 'Two weeks+', '30 يوم فأكثر': '30 days+',
+  'كاش': 'Cash', 'تحويل': 'Transfer', 'آجل': 'Credit', 'سائق': 'Driver', 'إدارة': 'Admin',
+
+  // public order page
+  'اطلب مياهك ونوصلها لباب بيتك في الرياض': 'Order your water and we deliver it to your door in Riyadh',
+  'تم استلام طلبك ✅': 'Order received ✅',
+  'رقم الطلب': 'Order number',
+  'الإجمالي': 'Total',
+  'بنتواصل معك لتأكيد موعد التوصيل. الدفع عند الاستلام كاش أو تحويل.': "We'll contact you to confirm the delivery time. Pay on delivery, cash or transfer.",
+  'طلب جديد': 'New order',
+  'الاسم': 'Name',
+  'رقم الجوال': 'Mobile number',
+  'الحي': 'District',
+  'العنوان أو وصف الموقع': 'Address or directions',
+  'الصنف': 'Product',
+  'الكمية': 'Quantity',
+  'ملاحظات': 'Notes',
+  'الإجمالي: {v}': 'Total: {v}',
+  'جارٍ الإرسال…': 'Sending…',
+  'أرسل الطلب': 'Place order',
+  'الدفع عند الاستلام — كاش أو تحويل بنكي': 'Pay on delivery — cash or bank transfer',
+  'دخول الموظفين': 'Staff sign-in',
+
+  // login & setup
+  'دخول الإدارة والسائقين': 'Sign in for admins and drivers',
+  'كلمة المرور': 'Password',
+  'دخول': 'Sign in',
+  'الإعداد الأول: إنشاء حساب المدير والمستخدمين': 'First-time setup: create the admin and users',
+  'الإعداد الأول — إنشاء المستخدمين': 'First-time setup — create users',
+  'تم إنشاء {n} مستخدم ✅': '{n} users created ✅',
+  'تسجيل الدخول': 'Sign in',
+  'تم الإعداد مسبقًا. أضف مستخدمين جددًا من صفحة «المستخدمون» بعد تسجيل الدخول.': 'Setup is already done. Add new users from the Users page after signing in.',
+  'رمز الإعداد': 'Setup code',
+  'المستخدم 1 — مدير النظام (مطلوب)': 'User 1 — administrator (required)',
+  'المستخدم {n} (اختياري)': 'User {n} (optional)',
+  'الجوال (اسم الدخول)': 'Mobile (sign-in name)',
+  'كلمة المرور (8 أحرف على الأقل)': 'Password (at least 8 characters)',
+  'إنشاء المستخدمين': 'Create users',
+
+  // dashboard
+  'طلبات مفتوحة ({n})': 'Open orders ({n})',
+  'اليوم': 'Today', 'هذا الشهر': 'This month', 'المبيعات': 'Sales', 'طلبات مُسلَّمة': 'Delivered orders',
+  'حوالات': 'Transfers', 'الربح الإجمالي': 'Gross profit', 'صافي الربح': 'Net profit',
+  'الكاش مع السائقين': 'Cash with drivers', 'مديونية العملاء': 'Customer credit',
+  'رصيد سالب: لم يُسجَّل رصيد أول المدة أو المشتريات. سجّل جردًا من صفحة المخزون.':
+    'Negative stock: no opening stock or purchases were recorded. Record a stock count on the Stock page.',
+  'أقدم المديونيات': 'Oldest debts',
+  'لا توجد مديونيات 🎉': 'No debts 🎉',
+  '{n} يوم · {level}': '{n} days · {level}',
+  'أعلى العملاء سحبًا': 'Top customers',
+
+  // orders
+  'مفتوحة': 'Open', 'مُسلَّمة': 'Delivered', 'ملغاة': 'Cancelled', 'الكل': 'All',
+  'التاريخ': 'Date', 'لا توجد طلبات': 'No orders',
+  'ابحث بالجوال أو الاسم أو الحي': 'Search by mobile, name or district',
+  'بدون جوال': 'No mobile', 'عليه {v}': 'Owes {v}', 'تغيير': 'Change',
+  'عميل حالي': 'Existing customer', 'عميل جديد': 'New customer', 'الجوال': 'Mobile', 'العنوان': 'Address',
+  'مصدر الطلب': 'Order source', 'السائق': 'Driver', '— لاحقًا —': '— later —', 'موعد التوصيل': 'Delivery date',
+  'حفظ الطلب': 'Save order', 'إلغاء الطلب؟': 'Cancel this order?',
+  '📞 اتصال': '📞 Call', '📍 الموقع': '📍 Location',
+  'المصدر: {v}': 'Source: {v}', 'الموعد: {v}': 'Scheduled: {v}', 'سُلِّم: {v}': 'Delivered: {v}',
+  'فوارغ مستلمة: {n}': 'Empties collected: {n}', 'فوارغ عند العميل: {n}': 'Empties at customer: {n}',
+  'المدفوع: {v}': 'Paid: {v}', 'رصيد العميل المستحق: {v}': 'Customer balance due: {v}',
+  '— بدون —': '— none —', 'إلغاء الطلب': 'Cancel order',
+
+  // deliver form
+  'تسليم الطلب': 'Deliver order', 'الفوارغ المستلمة': 'Empties collected', 'المبلغ المستلم': 'Amount received',
+  'رقم الحوالة / البنك': 'Transfer number / bank',
+  'الباقي {v} يُسجَّل آجلًا على العميل': 'The remaining {v} is recorded as credit for the customer',
+  'تاريخ التسليم (اتركه فارغًا لليوم)': 'Delivery date (leave empty for today)',
+  'تم التسليم ✓': 'Delivered ✓',
+
+  // customers
+  'بحث بالاسم أو الجوال أو الحي': 'Search by name, mobile or district',
+  'بحث': 'Search', '+ عميل': '+ Customer', '{n} عميل': '{n} customers', '{n} طلب': '{n} orders',
+  'رابط الموقع (قوقل ماب)': 'Location link (Google Maps)', 'الفوارغ عند العميل': 'Empties at customer',
+  'حفظ': 'Save', 'تسجيل دفعة': 'Record payment', 'المبلغ': 'Amount', 'حفظ الدفعة': 'Save payment',
+  'حذف الدفعة؟': 'Delete this payment?',
+  'السلام عليكم {name}، نذكّركم بالمبلغ المستحق لمياه بسمة: {v} ريال. شاكرين لكم.':
+    'السلام عليكم {name}، نذكّركم بالمبلغ المستحق لمياه بسمة: {v} ريال. شاكرين لكم.',
+  'المسحوبات': 'Billed', 'المدفوع': 'Paid', 'المتبقي': 'Balance', 'فوارغ عنده': 'Empties held',
+  'آخر سحب قبل {n} يوم · {level}': 'Last order {n} days ago · {level}',
+  'تذكير واتساب': 'WhatsApp reminder', '+ طلب': '+ Order', 'تعديل': 'Edit',
+  'كشف الحساب': 'Statement', 'لا توجد حركات': 'No transactions', 'البيان': 'Details',
+  'مدين': 'Debit', 'دائن': 'Credit', 'الرصيد': 'Balance', 'حذف': 'Delete',
+  'طلب {n}': 'Order {n}', 'دفعة {m}': 'Payment ({m})',
+  'إجمالي الآجل': 'Total credit', 'عدد العملاء': 'Customers',
+  'الأقدم سحبًا أولًا. أصفر أكثر من 7 أيام، برتقالي 14، أحمر 30.': 'Oldest first. Yellow: over 7 days, orange: 14, red: 30.',
+  'آخر سحب {d} ({n} يوم)': 'Last order {d} ({n} days)',
+
+  // products / stock
+  '+ صنف': '+ Product', 'البيع': 'Price', 'التكلفة': 'Cost', 'الهامش': 'Margin', 'جرد': 'Count',
+  'مسترجع': 'returnable',
+  'التكلفة = سعر الشراء + التعبئة + النقل + العمالة للوحدة. تُستخدم لحساب الربح.':
+    'Cost = purchase price + packing + transport + labour per unit. Used to calculate profit.',
+  'الكود': 'Code', 'سعر البيع': 'Selling price', 'تكلفة الوحدة': 'Unit cost',
+  'جالون مسترجع (تتبع الفوارغ)': 'Returnable gallon (track empties)', 'نشط': 'Active', 'إلغاء': 'Cancel',
+  'جرد {name}': 'Stock count: {name}', 'الرصيد في النظام: {n}': 'Stock in the system: {n}',
+  'الكمية الفعلية بعد العد': 'Actual quantity counted', 'السبب': 'Reason',
+
+  // purchases
+  'تسجيل مشتريات': 'Record a purchase', 'المورد': 'Supplier', 'سعر الوحدة': 'Unit cost',
+  'حفظ (يضيف للمخزون)': 'Save (adds to stock)', 'لا توجد مشتريات بعد': 'No purchases yet', 'بدون مورد': 'No supplier',
+
+  // expenses
+  'وقود': 'Fuel', 'رواتب': 'Salaries', 'صيانة': 'Maintenance', 'إيجار': 'Rent', 'كهرباء ومياه': 'Utilities',
+  'تغليف': 'Packaging', 'أخرى': 'Other', 'مصروف جديد': 'New expense', 'التصنيف': 'Category',
+  'الشهر': 'Month', 'حذف المصروف؟': 'Delete this expense?',
+
+  // cash
+  'الكاش الذي استلمه السائقون من العملاء ولم يُسلَّم للمكتب بعد.': 'Cash drivers collected from customers and have not handed to the office yet.',
+  'لا يوجد كاش معلّق ✅': 'No cash outstanding ✅',
+  'استلام {v} من {name}؟': 'Receive {v} from {name}?',
+  'استلمت المبلغ': 'Cash received',
+
+  // users & import
+  'مستخدم جديد': 'New user', 'إضافة': 'Add', 'إيقاف': 'Deactivate', 'تفعيل': 'Activate',
+  'كلمة مرور جديدة لـ {name} (8 أحرف على الأقل)': 'New password for {name} (at least 8 characters)',
+  'تم التغيير': 'Changed',
+  'استيراد بيانات الإكسل': 'Import Excel data',
+  'اختر ملف import.json المستخرج من ملف الإكسل (العملاء، الأصناف، المبيعات). يمكن تكرار الاستيراد بأمان — لا تتكرر البيانات.':
+    'Choose the import.json file extracted from the Excel workbook (customers, products, sales). Importing again is safe — nothing is duplicated.',
+  'أو الصق محتوى الملف هنا': 'Or paste the file contents here',
+  'بيانات الاستيراد': 'Import data', 'استيراد النص': 'Import text', 'النص ليس JSON صالحًا': 'The text is not valid JSON',
+  'تم: {c} عميل جديد، {p} صنف جديد، {s} عملية بيع': 'Done: {c} new customers, {p} new products, {s} sales',
+  ' (تخطّي {n} موجودة مسبقًا)': ' ({n} already there, skipped)',
+
+  // reports
+  'لا توجد حركات في هذا الشهر': 'No activity this month', 'طلبات': 'Orders', 'تكلفة المنتج': 'Product cost',
+  'مجمل الربح': 'Gross profit', 'الصافي': 'Net',
+
+  // driver
+  'توصيلات اليوم ({n})': "Today's deliveries ({n})", 'تحديث': 'Refresh',
+  'لا توجد توصيلات مسندة لك الآن': 'No deliveries assigned to you right now',
+  '📍 خريطة': '📍 Map', 'تسليم': 'Deliver',
+  'سلّمت اليوم {n} طلب بقيمة {v}': 'Delivered today: {n} orders worth {v}',
+  'عليه سابقًا: {v}': 'Previously owes: {v}',
+  'تم التسليم ✅': 'Delivered ✅',
+  'كاش معك لم يُسلَّم للمكتب': 'Cash you hold, not yet handed to the office',
+
+  // server messages (shown in error boxes)
+  'سجّل الدخول أولًا': 'Please sign in first',
+  'هذه الصفحة للإدارة فقط': 'This page is for admins only',
+  'رقم الجوال أو كلمة المرور غير صحيحة': 'Wrong mobile number or password',
+  'رقم الجوال غير صالح (05XXXXXXXX)': 'Invalid mobile number (05XXXXXXXX)',
+  'للكميات الكبيرة تواصل معنا عبر الواتساب': 'For large quantities please contact us on WhatsApp',
+  'حدث خطأ في الخادم': 'Server error',
+  'غير موجود': 'Not found',
+  'القيمة مستخدمة مسبقًا': 'This value is already in use',
+  'العميل غير موجود': 'Customer not found',
+  'السائق غير موجود': 'Driver not found',
+  'الطلب غير موجود': 'Order not found',
+  'الصنف غير موجود': 'Product not found',
+  'صنف غير موجود': 'Product not found',
+  'الدفعة غير موجودة': 'Payment not found',
+  'المستخدم غير موجود': 'User not found',
+  'أضف صنفًا واحدًا على الأقل': 'Add at least one product',
+  'الكمية غير صالحة': 'Invalid quantity',
+  'السعر غير صالح': 'Invalid price',
+  'المبلغ غير صالح': 'Invalid amount',
+  'هذا الطلب ليس لك': 'This order is not assigned to you',
+  'الطلب مُسلَّم مسبقًا': 'The order was already delivered',
+  'الطلب ملغي': 'The order is cancelled',
+  'لا يمكن تسليم طلب بدون كميات — ألغِ الطلب بدلًا من ذلك': 'An order cannot be delivered without quantities — cancel it instead',
+  'عدد الفوارغ غير صالح': 'Invalid number of empties',
+  'طريقة الدفع غير صالحة': 'Invalid payment method',
+  'على هذا الطلب دفعة مسجّلة — احذف الدفعة أولًا': 'This order has a recorded payment — delete the payment first',
+  'اختر العميل': 'Choose a customer',
+  'لا يمكن تعديل طلب مُسلَّم أو ملغي': 'A delivered or cancelled order cannot be edited',
+  'تغيّرت حالة الطلب — حدّث الصفحة': 'The order status changed — refresh the page',
+  'يوجد عميل بنفس رقم الجوال': 'A customer with this mobile number already exists',
+  'يوجد عميل آخر بنفس رقم الجوال': 'Another customer has this mobile number',
+  'الكود مستخدم': 'This code is already used',
+  'رقم الجوال مطلوب': 'Mobile number is required',
+  'كلمة المرور 8 أحرف على الأقل': 'Password must be at least 8 characters',
+  'الرقم مستخدم': 'This number is already used',
+  'لا يمكنك إيقاف حسابك': 'You cannot deactivate your own account',
+  'ملف الاستيراد غير صالح': 'Invalid import file',
+  'الإعداد غير مفعّل': 'Setup is not enabled',
+  'رمز الإعداد غير صحيح': 'Wrong setup code',
+  'تم الإعداد مسبقًا — سجّل الدخول': 'Setup is already done — sign in',
+  'أدخل من مستخدم واحد إلى 5 مستخدمين': 'Enter between 1 and 5 users',
+  'أحد أرقام الجوال مستخدم مسبقًا': 'One of the mobile numbers is already used',
+
+  // field names used inside server messages
+  'المرجع': 'Reference', 'الفوارغ': 'Empties', 'اسم الصنف': 'Product name', 'اسم العميل': 'Customer name',
+  'ملاحظة': 'Note', 'id': 'ID',
+};
+
+// Server messages built from a field name: "<field> غير صالح" etc.
+const PATTERNS = [
+  [/^(.+) غير صالح$/, (f) => `${f} is invalid`],
+  [/^(.+) مطلوب$/, (f) => `${f} is required`],
+  [/^(.+) طويل جدًا$/, (f) => `${f} is too long`],
+  [/^اسم المستخدم (\d+) مطلوب$/, (n) => `Name of user ${n} is required`],
+  [/^جوال المستخدم (\d+) غير صالح \(05XXXXXXXX\)$/, (n) => `Mobile of user ${n} is invalid (05XXXXXXXX)`],
+  [/^جوال المستخدم (\d+) مكرر$/, (n) => `Mobile of user ${n} is repeated`],
+  [/^كلمة مرور المستخدم (\d+): 8 أحرف على الأقل$/, (n) => `Password of user ${n}: at least 8 characters`],
+];
+
+let current = 'ar';
+const STORE = 'basma-lang';
+
+export function translate(text, vars, lang = current) {
+  if (text == null) return text;
+  let out = lang === 'en' ? (EN[text] ?? text) : text;
+  if (lang === 'en' && out === text && /[\u0600-\u06FF]/.test(text)) {
+    for (const [re, fn] of PATTERNS) {
+      const m = text.match(re);
+      if (m) { out = fn(...m.slice(1).map((x) => EN[x] ?? x)); break; }
+    }
+  }
+  if (vars) out = out.replace(/\{(\w+)\}/g, (_, k) => (vars[k] ?? `{${k}}`));
+  return out;
+}
+
+const LangCtx = createContext({ lang: 'ar', setLang: () => {}, t: translate });
+
+function initialLang() {
+  try {
+    const saved = localStorage.getItem(STORE);
+    if (saved === 'ar' || saved === 'en') return saved;
+  } catch { /* storage unavailable */ }
+  return 'ar';
+}
+
+export function LangProvider({ children }) {
+  const [lang, setLangState] = useState(initialLang);
+  current = lang;
+  useEffect(() => {
+    document.documentElement.lang = lang;
+    document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
+    document.title = translate('مياه بسمة', null, lang);
+  }, [lang]);
+  const value = useMemo(() => ({
+    lang,
+    setLang: (l) => {
+      try { localStorage.setItem(STORE, l); } catch { /* ignore */ }
+      current = l;
+      setLangState(l);
+    },
+    t: (text, vars) => translate(text, vars, lang),
+  }), [lang]);
+  // keyed by language: switching re-renders every page in the new language
+  return <LangCtx.Provider value={value}><div key={lang} className="lang-root">{children}</div></LangCtx.Provider>;
+}
+
+export const useT = () => useContext(LangCtx);
+export const currentLang = () => current;
+
+/** Small toggle: shows the other language's name */
+export function LangToggle({ className = 'link' }) {
+  const { lang, setLang } = useT();
+  return (
+    <button type="button" className={className} onClick={() => setLang(lang === 'ar' ? 'en' : 'ar')} lang={lang === 'ar' ? 'en' : 'ar'}>
+      {lang === 'ar' ? 'English' : 'العربية'}
+    </button>
+  );
+}

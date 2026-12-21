@@ -1,5 +1,6 @@
 import { Link } from 'react-router-dom';
 import { useApi, sar, fmt, Loading, ErrorBox, Badge, levelTone, levelLabel } from '../lib.jsx';
+import { translate as t } from '../i18n.jsx';
 
 function Stat({ label, value, to, tone }) {
   const body = <><div className="stat-label">{label}</div><div className={`stat-value ${tone || ''}`}>{value}</div></>;
@@ -14,52 +15,52 @@ export default function Dashboard() {
   return (
     <div className="stack">
       <div className="actions">
-        <Link className="btn primary" to="/admin/orders/new">+ طلب جديد</Link>
-        <Link className="btn" to="/admin/orders?status=open">طلبات مفتوحة ({open})</Link>
+        <Link className="btn primary" to="/admin/orders/new">{t('+ طلب جديد')}</Link>
+        <Link className="btn" to="/admin/orders?status=open">{t('طلبات مفتوحة ({n})', { n: open })}</Link>
       </div>
-      <h3>اليوم</h3>
+      <h3>{t('اليوم')}</h3>
       <div className="stats">
-        <Stat label="المبيعات" value={sar(d.today.sales)} />
-        <Stat label="طلبات مُسلَّمة" value={fmt(d.today.orders)} />
-        <Stat label="كاش" value={sar(d.today.cash)} />
-        <Stat label="حوالات" value={sar(d.today.transfer)} />
+        <Stat label={t('المبيعات')} value={sar(d.today.sales)} />
+        <Stat label={t('طلبات مُسلَّمة')} value={fmt(d.today.orders)} />
+        <Stat label={t('كاش')} value={sar(d.today.cash)} />
+        <Stat label={t('حوالات')} value={sar(d.today.transfer)} />
       </div>
-      <h3>هذا الشهر</h3>
+      <h3>{t('هذا الشهر')}</h3>
       <div className="stats">
-        <Stat label="المبيعات" value={sar(d.month.sales)} />
-        <Stat label="الربح الإجمالي" value={sar(d.month.gross_profit)} />
-        <Stat label="المصروفات" value={sar(d.month.expenses)} to="/admin/expenses" />
-        <Stat label="صافي الربح" value={sar(d.month.net_profit)} tone={d.month.net_profit < 0 ? 'neg' : 'pos'} />
-        <Stat label="الكاش مع السائقين" value={sar(d.cash_with_drivers)} to="/admin/cash" />
-        <Stat label="مديونية العملاء" value={sar(d.total_debt)} to="/admin/debts" tone={d.total_debt > 0 ? 'neg' : ''} />
+        <Stat label={t('المبيعات')} value={sar(d.month.sales)} />
+        <Stat label={t('الربح الإجمالي')} value={sar(d.month.gross_profit)} />
+        <Stat label={t('المصروفات')} value={sar(d.month.expenses)} to="/admin/expenses" />
+        <Stat label={t('صافي الربح')} value={sar(d.month.net_profit)} tone={d.month.net_profit < 0 ? 'neg' : 'pos'} />
+        <Stat label={t('الكاش مع السائقين')} value={sar(d.cash_with_drivers)} to="/admin/cash" />
+        <Stat label={t('مديونية العملاء')} value={sar(d.total_debt)} to="/admin/debts" tone={d.total_debt > 0 ? 'neg' : ''} />
       </div>
 
-      <h3>المخزون</h3>
+      <h3>{t('المخزون')}</h3>
       <div className="stats">
         {d.products.map((p) => (
           <Stat key={p.id} label={p.name} value={fmt(p.stock)} to="/admin/products" tone={p.stock <= d.low_stock ? 'neg' : ''} />
         ))}
       </div>
       {d.products.some((p) => p.stock < 0) && (
-        <div className="alert warn">رصيد سالب: لم يُسجَّل رصيد أول المدة أو المشتريات. سجّل جردًا من صفحة المخزون.</div>
+        <div className="alert warn">{t('رصيد سالب: لم يُسجَّل رصيد أول المدة أو المشتريات. سجّل جردًا من صفحة المخزون.')}</div>
       )}
 
-      <h3>أقدم المديونيات</h3>
-      {d.debtors.length === 0 ? <p className="muted">لا توجد مديونيات 🎉</p> : (
+      <h3>{t('أقدم المديونيات')}</h3>
+      {d.debtors.length === 0 ? <p className="muted">{t('لا توجد مديونيات 🎉')}</p> : (
         <div className="list">
           {d.debtors.map((c) => (
             <Link key={c.id} to={`/admin/customers/${c.id}`} className="item">
               <div><strong>{c.name}</strong> <span className="muted small">{c.code} · {c.district}</span></div>
               <div className="item-end">
                 <strong>{sar(c.balance)}</strong>
-                <Badge tone={levelTone[c.level]}>{c.days_since} يوم · {levelLabel[c.level]}</Badge>
+                <Badge tone={levelTone[c.level]}>{t('{n} يوم · {level}', { n: c.days_since, level: levelLabel[c.level] })}</Badge>
               </div>
             </Link>
           ))}
         </div>
       )}
 
-      <h3>أعلى العملاء سحبًا</h3>
+      <h3>{t('أعلى العملاء سحبًا')}</h3>
       <div className="list">
         {d.top_customers.map((c) => (
           <Link key={c.id} to={`/admin/customers/${c.id}`} className="item">

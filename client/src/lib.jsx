@@ -1,4 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { translate, currentLang, useT } from './i18n.jsx';
+
+export { useT };
 
 export async function api(method, url, body) {
   const res = await fetch(`/api${url}`, {
@@ -37,16 +40,17 @@ export function AuthProvider({ children }) {
 export const useAuth = () => useContext(AuthCtx);
 
 const nf = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 });
-export const sar = (n) => `${nf.format(Number(n) || 0)} ر.س`;
+export const sar = (n) => (currentLang() === 'en' ? `SAR ${nf.format(Number(n) || 0)}` : `${nf.format(Number(n) || 0)} ر.س`);
 export const fmt = (n) => nf.format(Number(n) || 0);
 
 export function todayRiyadh() {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Riyadh' }).format(new Date());
 }
 
-export const statusLabel = { new: 'جديد', assigned: 'مع السائق', delivered: 'مُسلَّم', cancelled: 'ملغي' };
-export const sourceLabel = { phone: 'اتصال', whatsapp: 'واتساب', web: 'الموقع', walkin: 'مباشر', excel: 'إكسل' };
-export const levelLabel = { ok: 'ضمن المهلة', yellow: 'أكثر من أسبوع', orange: 'أسبوعان فأكثر', red: '30 يوم فأكثر' };
+const labels = (map) => new Proxy(map, { get: (m, k) => translate(m[k]) });
+export const statusLabel = labels({ new: 'جديد', assigned: 'مع السائق', delivered: 'مُسلَّم', cancelled: 'ملغي' });
+export const sourceLabel = labels({ phone: 'اتصال', whatsapp: 'واتساب', web: 'الموقع', walkin: 'مباشر', excel: 'إكسل' });
+export const levelLabel = labels({ ok: 'ضمن المهلة', yellow: 'أكثر من أسبوع', orange: 'أسبوعان فأكثر', red: '30 يوم فأكثر' });
 
 export const waLink = (phone, text = '') =>
   phone ? `https://wa.me/966${String(phone).replace(/^0/, '')}${text ? `?text=${encodeURIComponent(text)}` : ''}` : null;
@@ -54,11 +58,11 @@ export const telLink = (phone) => (phone ? `tel:${phone}` : null);
 
 export function ErrorBox({ error }) {
   if (!error) return null;
-  return <div className="alert">{error.message || String(error)}</div>;
+  return <div className="alert">{translate(error.message || String(error))}</div>;
 }
 
 export function Loading() {
-  return <div className="muted pad">جارٍ التحميل…</div>;
+  return <div className="muted pad">{translate('جارٍ التحميل…')}</div>;
 }
 
 export function Badge({ children, tone = 'gray' }) {

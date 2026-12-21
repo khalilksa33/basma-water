@@ -104,3 +104,8 @@ label.check { display: flex; align-items: center; gap: .5rem; color: var(--ink);
 .tbl td:first-child { white-space: nowrap; }
 .public fieldset.card { margin-top: 0; box-shadow: none; }
 fieldset.card legend { padding: 0 .4rem; font-weight: 600; color: var(--ink); }
+.hero { position: relative; }
+.hero-lang { position: absolute; top: .75rem; inset-inline-end: 1rem; }
+.hero-lang .link { color: #fff; font-weight: 600; }
+.topbar .link + .link { margin-inline-start: .25rem; }
+[dir="ltr"] .tabs, [dir="ltr"] .content { text-align: left; }

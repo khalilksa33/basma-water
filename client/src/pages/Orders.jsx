@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import {
   api, useApi, useSubmit, sar, Loading, ErrorBox, Badge, statusLabel, statusTone, sourceLabel, todayRiyadh, telLink, waLink,
 } from '../lib.jsx';
+import { translate as t } from '../i18n.jsx';
 import DeliverForm from './DeliverForm.jsx';
 
 export function OrderRow({ o, to }) {
@@ -30,16 +31,16 @@ export function OrdersList() {
   return (
     <div className="stack">
       <div className="actions">
-        <Link className="btn primary" to="/admin/orders/new">+ طلب جديد</Link>
+        <Link className="btn primary" to="/admin/orders/new">{t('+ طلب جديد')}</Link>
       </div>
       <div className="seg">
-        {[['open', 'مفتوحة'], ['delivered', 'مُسلَّمة'], ['cancelled', 'ملغاة'], ['', 'الكل']].map(([v, l]) => (
+        {[['open', t('مفتوحة')], ['delivered', t('مُسلَّمة')], ['cancelled', t('ملغاة')], ['', t('الكل')]].map(([v, l]) => (
           <button key={v} className={status === v ? 'on' : ''} onClick={() => setP('status', v)}>{l}</button>
         ))}
       </div>
-      <label className="inline"><span>التاريخ</span><input type="date" value={date} onChange={(e) => setP('date', e.target.value)} /></label>
+      <label className="inline"><span>{t('التاريخ')}</span><input type="date" value={date} onChange={(e) => setP('date', e.target.value)} /></label>
       <ErrorBox error={error} />
-      {!orders ? <Loading /> : orders.length === 0 ? <p className="muted">لا توجد طلبات</p> : (
+      {!orders ? <Loading /> : orders.length === 0 ? <p className="muted">{t('لا توجد طلبات')}</p> : (
         <div className="list">{orders.map((o) => <OrderRow key={o.id} o={o} to={`/admin/orders/${o.id}`} />)}</div>
       )}
     </div>
@@ -57,15 +58,15 @@ export function CustomerPicker({ value, onChange }) {
   if (value) {
     return (
       <div className="picked">
-        <div><strong>{value.name}</strong> <span className="muted small">{value.code} · {value.phone || 'بدون جوال'} · {value.district}</span></div>
-        {value.balance > 0 && <Badge tone="red">عليه {sar(value.balance)}</Badge>}
-        <button type="button" className="link" onClick={() => onChange(null)}>تغيير</button>
+        <div><strong>{value.name}</strong> <span className="muted small">{value.code} · {value.phone || t('بدون جوال')} · {value.district}</span></div>
+        {value.balance > 0 && <Badge tone="red">{t('عليه {v}', { v: sar(value.balance) })}</Badge>}
+        <button type="button" className="link" onClick={() => onChange(null)}>{t('تغيير')}</button>
       </div>
     );
   }
   return (
     <div>
-      <input placeholder="ابحث بالجوال أو الاسم أو الحي" value={q} onChange={(e) => setQ(e.target.value)} autoFocus />
+      <input placeholder={t('ابحث بالجوال أو الاسم أو الحي')} value={q} onChange={(e) => setQ(e.target.value)} autoFocus />
       {results.length > 0 && (
         <div className="list dropdown">
           {results.slice(0, 8).map((c) => (
@@ -103,18 +104,18 @@ export function NewOrder() {
 
   return (
     <form className="stack" onSubmit={submit}>
-      <h2>طلب جديد</h2>
+      <h2>{t('طلب جديد')}</h2>
       <div className="card form">
         <div className="seg">
-          <button type="button" className={!isNew ? 'on' : ''} onClick={() => setIsNew(false)}>عميل حالي</button>
-          <button type="button" className={isNew ? 'on' : ''} onClick={() => setIsNew(true)}>عميل جديد</button>
+          <button type="button" className={!isNew ? 'on' : ''} onClick={() => setIsNew(false)}>{t('عميل حالي')}</button>
+          <button type="button" className={isNew ? 'on' : ''} onClick={() => setIsNew(true)}>{t('عميل جديد')}</button>
         </div>
         {isNew ? (
           <>
-            <label>الاسم<input required value={nc.name} onChange={(e) => setNc({ ...nc, name: e.target.value })} /></label>
-            <label>الجوال<input inputMode="tel" value={nc.phone} onChange={(e) => setNc({ ...nc, phone: e.target.value })} /></label>
-            <label>الحي<input value={nc.district} onChange={(e) => setNc({ ...nc, district: e.target.value })} /></label>
-            <label>العنوان<input value={nc.address} onChange={(e) => setNc({ ...nc, address: e.target.value })} /></label>
+            <label>{t('الاسم')}<input required value={nc.name} onChange={(e) => setNc({ ...nc, name: e.target.value })} /></label>
+            <label>{t('الجوال')}<input inputMode="tel" value={nc.phone} onChange={(e) => setNc({ ...nc, phone: e.target.value })} /></label>
+            <label>{t('الحي')}<input value={nc.district} onChange={(e) => setNc({ ...nc, district: e.target.value })} /></label>
+            <label>{t('العنوان')}<input value={nc.address} onChange={(e) => setNc({ ...nc, address: e.target.value })} /></label>
           </>
         ) : <CustomerPicker value={customer} onChange={setCustomer} />}
       </div>
@@ -125,25 +126,25 @@ export function NewOrder() {
             <input type="number" min="0" placeholder="0" value={lines[p.id] || ''} onChange={(e) => setLines({ ...lines, [p.id]: e.target.value })} />
           </label>
         ))}
-        <p className="total">الإجمالي: {sar(total)}</p>
+        <p className="total">{t('الإجمالي: {v}', { v: sar(total) })}</p>
       </div>
       <div className="card form">
-        <label>مصدر الطلب
+        <label>{t('مصدر الطلب')}
           <select value={f.source} onChange={(e) => setF({ ...f, source: e.target.value })}>
             {['phone', 'whatsapp', 'walkin', 'web'].map((s) => <option key={s} value={s}>{sourceLabel[s]}</option>)}
           </select>
         </label>
-        <label>السائق
+        <label>{t('السائق')}
           <select value={f.driver_id} onChange={(e) => setF({ ...f, driver_id: e.target.value })}>
-            <option value="">— لاحقًا —</option>
+            <option value="">{t('— لاحقًا —')}</option>
             {drivers?.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
           </select>
         </label>
-        <label>موعد التوصيل<input type="date" value={f.scheduled_for} onChange={(e) => setF({ ...f, scheduled_for: e.target.value })} /></label>
-        <label>ملاحظات<textarea rows="2" value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} /></label>
+        <label>{t('موعد التوصيل')}<input type="date" value={f.scheduled_for} onChange={(e) => setF({ ...f, scheduled_for: e.target.value })} /></label>
+        <label>{t('ملاحظات')}<textarea rows="2" value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} /></label>
       </div>
       <ErrorBox error={error} />
-      <button className="btn primary" disabled={busy || (!isNew && !customer) || total <= 0}>حفظ الطلب</button>
+      <button className="btn primary" disabled={busy || (!isNew && !customer) || total <= 0}>{t('حفظ الطلب')}</button>
     </form>
   );
 }
@@ -154,7 +155,7 @@ export function OrderDetail() {
   const [drivers] = useApi('/drivers');
   const [assign, , assignErr] = useSubmit(async (driver_id) => { await api('PUT', `/orders/${id}`, { driver_id: driver_id || null }); reload(); });
   const [cancel, cancelling, cancelErr] = useSubmit(async () => {
-    if (!window.confirm('إلغاء الطلب؟')) return;
+    if (!window.confirm(t('إلغاء الطلب؟'))) return;
     await api('POST', `/orders/${id}/cancel`); reload();
   });
   if (error) return <ErrorBox error={error} />;
@@ -169,29 +170,29 @@ export function OrderDetail() {
         </div>
         <p><Link to={`/admin/customers/${o.customer_id}`}><strong>{o.customer_name}</strong></Link> · {o.district} {o.address && `· ${o.address}`}</p>
         <div className="actions">
-          {o.customer_phone && <a className="btn" href={telLink(o.customer_phone)}>📞 اتصال</a>}
-          {o.customer_phone && <a className="btn" href={waLink(o.customer_phone)} target="_blank" rel="noreferrer">واتساب</a>}
-          {o.map_url && <a className="btn" href={o.map_url} target="_blank" rel="noreferrer">📍 الموقع</a>}
+          {o.customer_phone && <a className="btn" href={telLink(o.customer_phone)}>{t('📞 اتصال')}</a>}
+          {o.customer_phone && <a className="btn" href={waLink(o.customer_phone)} target="_blank" rel="noreferrer">{t('واتساب')}</a>}
+          {o.map_url && <a className="btn" href={o.map_url} target="_blank" rel="noreferrer">{t('📍 الموقع')}</a>}
         </div>
         <table className="tbl">
           <tbody>
             {o.items.map((i) => <tr key={i.id}><td>{i.name}</td><td>{i.qty} × {sar(i.unit_price)}</td><td>{sar(i.line_total)}</td></tr>)}
-            <tr className="sum"><td>الإجمالي</td><td /><td>{sar(o.total)}</td></tr>
+            <tr className="sum"><td>{t('الإجمالي')}</td><td /><td>{sar(o.total)}</td></tr>
           </tbody>
         </table>
         <p className="muted small">
-          المصدر: {sourceLabel[o.source]} · الموعد: {o.scheduled_for || '—'}
-          {o.delivered_on && ` · سُلِّم: ${o.delivered_on}`} · فوارغ مستلمة: {o.empties_collected} · فوارغ عند العميل: {o.empties_held}
+          {t('المصدر: {v}', { v: sourceLabel[o.source] })} · {t('الموعد: {v}', { v: o.scheduled_for || '—' })}
+          {o.delivered_on && ` · ${t('سُلِّم: {v}', { v: o.delivered_on })}`} · {t('فوارغ مستلمة: {n}', { n: o.empties_collected })} · {t('فوارغ عند العميل: {n}', { n: o.empties_held })}
         </p>
         {o.notes && <p>📝 {o.notes}</p>}
-        {o.payments.length > 0 && <p>المدفوع: {o.payments.map((p) => `${sar(p.amount)} ${p.method === 'cash' ? 'كاش' : 'تحويل'}`).join('، ')}</p>}
-        {o.customer_balance > 0 && <p className="neg">رصيد العميل المستحق: {sar(o.customer_balance)}</p>}
+        {o.payments.length > 0 && <p>{t('المدفوع: {v}', { v: o.payments.map((p) => `${sar(p.amount)} ${p.method === 'cash' ? t('كاش') : t('تحويل')}`).join('، ') })}</p>}
+        {o.customer_balance > 0 && <p className="neg">{t('رصيد العميل المستحق: {v}', { v: sar(o.customer_balance) })}</p>}
       </div>
       {open && (
         <div className="card form">
-          <label>السائق
+          <label>{t('السائق')}
             <select value={o.driver_id || ''} onChange={(e) => assign(e.target.value)}>
-              <option value="">— بدون —</option>
+              <option value="">{t('— بدون —')}</option>
               {drivers?.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
             </select>
           </label>
@@ -202,7 +203,7 @@ export function OrderDetail() {
       {o.status !== 'cancelled' && (
         <>
           <ErrorBox error={cancelErr} />
-          <button className="btn danger" disabled={cancelling} onClick={() => cancel()}>إلغاء الطلب</button>
+          <button className="btn danger" disabled={cancelling} onClick={() => cancel()}>{t('إلغاء الطلب')}</button>
         </>
       )}
     </div>

@@ -2,6 +2,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter, Navigate, NavLink, Outlet, Route, Routes, useNavigate } from 'react-router-dom';
 import { AuthProvider, Loading, api, useAuth } from './lib.jsx';
+import { LangProvider, LangToggle, translate as t } from './i18n.jsx';
 import './styles.css';
 import PublicOrder from './pages/PublicOrder.jsx';
 import Login from './pages/Login.jsx';
@@ -27,12 +28,13 @@ function Shell({ links }) {
   return (
     <div className="shell">
       <header className="topbar">
-        <strong className="brand">💧 بسمة</strong>
+        <strong className="brand">💧 {t('بسمة')}</strong>
         <span className="muted small">{user?.name}</span>
-        <button className="link" onClick={logout}>خروج</button>
+        <LangToggle />
+        <button className="link" onClick={logout}>{t('خروج')}</button>
       </header>
       <nav className="tabs">
-        {links.map(([to, label]) => <NavLink key={to} to={to} end={to.split('/').length <= 2}>{label}</NavLink>)}
+        {links.map(([to, label]) => <NavLink key={to} to={to} end={to.split('/').length <= 2}>{t(label)}</NavLink>)}
       </nav>
       <main className="content"><Outlet /></main>
     </div>
@@ -84,7 +86,7 @@ function App() {
 createRoot(document.getElementById('root')).render(
   <StrictMode>
     <BrowserRouter>
-      <AuthProvider><App /></AuthProvider>
+      <LangProvider><AuthProvider><App /></AuthProvider></LangProvider>
     </BrowserRouter>
   </StrictMode>,
 );

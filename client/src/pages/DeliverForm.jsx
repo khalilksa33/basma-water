@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { api, sar, useSubmit, ErrorBox } from '../lib.jsx';
+import { translate as t } from '../i18n.jsx';
 
 /** Shared by admin and driver: confirm quantities, empties, payment → delivered */
 export default function DeliverForm({ order, onDone, allowDate = false }) {
@@ -23,32 +24,32 @@ export default function DeliverForm({ order, onDone, allowDate = false }) {
 
   return (
     <form className="card form" onSubmit={submit}>
-      <h3>تسليم الطلب</h3>
+      <h3>{t('تسليم الطلب')}</h3>
       {order.items.map((i) => (
         <label key={i.id} className="inline">
           <span>{i.name} <span className="muted small">({sar(i.unit_price)})</span></span>
           <input type="number" min="0" value={qtys[i.id]} onChange={(e) => setQtys({ ...qtys, [i.id]: e.target.value })} />
         </label>
       ))}
-      <label className="inline"><span>الفوارغ المستلمة</span>
+      <label className="inline"><span>{t('الفوارغ المستلمة')}</span>
         <input type="number" min="0" value={empties} onChange={(e) => setEmpties(e.target.value)} />
       </label>
-      <p className="total">الإجمالي: {sar(total)}</p>
+      <p className="total">{t('الإجمالي: {v}', { v: sar(total) })}</p>
       <div className="seg">
-        {[['cash', 'كاش'], ['transfer', 'تحويل'], ['credit', 'آجل']].map(([v, l]) => (
+        {[['cash', t('كاش')], ['transfer', t('تحويل')], ['credit', t('آجل')]].map(([v, l]) => (
           <button type="button" key={v} className={method === v ? 'on' : ''} onClick={() => setMethod(v)}>{l}</button>
         ))}
       </div>
       {method !== 'credit' && (
         <>
-          <label>المبلغ المستلم<input type="number" min="0" step="0.01" placeholder={String(total)} value={amount} onChange={(e) => setAmount(e.target.value)} /></label>
-          {method === 'transfer' && <label>رقم الحوالة / البنك<input value={reference} onChange={(e) => setReference(e.target.value)} /></label>}
-          {amount !== '' && Number(amount) < total && <p className="muted small">الباقي {sar(total - Number(amount))} يُسجَّل آجلًا على العميل</p>}
+          <label>{t('المبلغ المستلم')}<input type="number" min="0" step="0.01" placeholder={String(total)} value={amount} onChange={(e) => setAmount(e.target.value)} /></label>
+          {method === 'transfer' && <label>{t('رقم الحوالة / البنك')}<input value={reference} onChange={(e) => setReference(e.target.value)} /></label>}
+          {amount !== '' && Number(amount) < total && <p className="muted small">{t('الباقي {v} يُسجَّل آجلًا على العميل', { v: sar(total - Number(amount)) })}</p>}
         </>
       )}
-      {allowDate && <label>تاريخ التسليم (اتركه فارغًا لليوم)<input type="date" value={date} onChange={(e) => setDate(e.target.value)} /></label>}
+      {allowDate && <label>{t('تاريخ التسليم (اتركه فارغًا لليوم)')}<input type="date" value={date} onChange={(e) => setDate(e.target.value)} /></label>}
       <ErrorBox error={error} />
-      <button className="btn primary" disabled={busy}>تم التسليم ✓</button>
+      <button className="btn primary" disabled={busy}>{t('تم التسليم ✓')}</button>
     </form>
   );
 }
