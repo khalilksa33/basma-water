@@ -3,11 +3,6 @@
 # Public traffic: the Caddy pod in the `lazeezgo` namespace holds ports 80/443 and proxies
 # basmawater.net to the basma-app Service below (see lazeezgo deploy/k8s/caddy.yaml).
 apiVersion: v1
-kind: Namespace
-metadata:
-  name: basma
----
-apiVersion: v1
 kind: ConfigMap
 metadata:
   name: basma-config
