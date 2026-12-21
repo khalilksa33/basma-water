@@ -93,6 +93,14 @@ jobs:
           printf '%s\n' "$VPS_KNOWN_HOSTS" > ~/.ssh/known_hosts
           printf 'Host *\n  StrictHostKeyChecking yes\n  BatchMode yes\n  ServerAliveInterval 30\n  ConnectTimeout 20\n  ConnectionAttempts 4\n' > ~/.ssh/config
 
+      - name: Wait for SSH (the VPS sometimes drops connections for a minute)
+        run: |
+          for i in 1 2 3 4 5 6; do
+            ssh root@191.45.2.204 true && { echo "SSH ok"; exit 0; }
+            echo "SSH not answering (try $i), waiting 30s"; sleep 30
+          done
+          echo "::error::The VPS did not answer SSH for about 3 minutes"; exit 1
+
       - name: Deploy
         run: IMAGE="ghcr.io/${GITHUB_REPOSITORY}:sha-${GITHUB_SHA::7}" bash deploy/deploy.sh
 
