@@ -51,7 +51,10 @@ function Shell({ links }) {
       <div className="backdrop" onClick={() => setOpen(false)} />
       <nav className="tabs">
         <div className="drawer-user">{user?.name}</div>
-        {links.map(([to, label]) => <NavLink key={to} to={to} end={to.split('/').length <= 2}>{t(label)}</NavLink>)}
+        {links.map(([to, label, icon]) => {
+          const Ic = Icons[icon];
+          return <NavLink key={to} to={to} end={to.split('/').length <= 2}>{Ic && <Ic />}<span>{t(label)}</span></NavLink>;
+        })}
       </nav>
       <main className="content"><Outlet /></main>
     </div>
@@ -59,12 +62,13 @@ function Shell({ links }) {
 }
 
 const adminLinks = [
-  ['/admin', 'الرئيسية'], ['/admin/orders', 'الطلبات'], ['/admin/customers', 'العملاء'], ['/admin/subscriptions', 'الاشتراكات'],
-  ['/admin/offers', 'العروض والكوبونات'], ['/admin/drivers', 'السائقون'], ['/admin/debts', 'الآجل'],
-  ['/admin/cash', 'الكاش'], ['/admin/products', 'المخزون'], ['/admin/purchases', 'المشتريات'],
-  ['/admin/expenses', 'المصروفات'], ['/admin/reports', 'التقارير'], ['/admin/users', 'المستخدمون'],
+  ['/admin', 'الرئيسية', 'dashboard'], ['/admin/orders', 'الطلبات', 'orders'], ['/admin/customers', 'العملاء', 'users'],
+  ['/admin/subscriptions', 'الاشتراكات', 'repeat'], ['/admin/offers', 'العروض والكوبونات', 'ticket'], ['/admin/drivers', 'السائقون', 'truck'],
+  ['/admin/debts', 'الآجل', 'clock'], ['/admin/cash', 'الكاش', 'cash'], ['/admin/products', 'المخزون', 'box'],
+  ['/admin/purchases', 'المشتريات', 'cart'], ['/admin/expenses', 'المصروفات', 'receipt'], ['/admin/reports', 'التقارير', 'chart'],
+  ['/admin/users', 'المستخدمون', 'shield'],
 ];
-const driverLinks = [['/driver', 'توصيلاتي'], ['/driver/cash', 'الكاش معي'], ['/driver/profile', 'ملفي ومبيعاتي']];
+const driverLinks = [['/driver', 'توصيلاتي', 'truck'], ['/driver/cash', 'الكاش معي', 'cash'], ['/driver/profile', 'ملفي ومبيعاتي', 'user']];
 
 function App() {
   return (

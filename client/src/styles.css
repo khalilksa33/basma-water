@@ -385,3 +385,17 @@ html, body { overflow-x: clip; }
 .biz .btn.primary { background: #22c55e; border-color: #22c55e; }
 .audience { color: #ffe28a; font-weight: 600; margin: -.4rem 0 1rem; }
 .btn.ghost-blue { background: #fff; color: var(--blue); border: 1.5px solid var(--blue); }
+
+/* menu icons */
+.tabs a { display: inline-flex; align-items: center; gap: .45rem; }
+.tabs a .ico { width: 18px; height: 18px; opacity: .75; }
+.tabs a.active .ico { opacity: 1; }
+.site-links a { display: inline-flex; align-items: center; gap: .4rem; }
+.site-links a .ico { width: 17px; height: 17px; color: var(--blue); }
+@media (min-width: 861px) { .site-links a .ico { display: none; } }
+@media (max-width: 760px) {
+  .shell .tabs a { gap: .75rem; }
+  .shell .tabs a .ico { width: 21px; height: 21px; color: var(--blue); opacity: 1; }
+  .shell .tabs a.active { background: var(--blue-2); font-weight: 600; }
+}
+@media (max-width: 860px) { .site-links a { gap: .75rem; } .site-links a .ico { width: 20px; height: 20px; } }

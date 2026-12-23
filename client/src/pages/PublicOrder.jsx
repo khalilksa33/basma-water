@@ -134,7 +134,7 @@ function Track() {
 
 function SiteNav({ offers }) {
   const [open, setOpen] = useState(false);
-  const links = [['#products', 'المنتجات'], ...(offers ? [['#offers', 'العروض']] : []), ['#how', 'كيف نخدمك'], ['#track', 'تتبّع الطلب'], ['#faq', 'الأسئلة'], ['#contact', 'تواصل معنا']];
+  const links = [['#products', 'المنتجات', 'drop'], ...(offers ? [['#offers', 'العروض', 'ticket']] : []), ['#how', 'كيف نخدمك', 'info'], ['#track', 'تتبّع الطلب', 'search'], ['#faq', 'الأسئلة', 'help'], ['#contact', 'تواصل معنا', 'phone']];
   useEffect(() => {
     const close = () => setOpen(false);
     window.addEventListener('hashchange', close);
@@ -145,8 +145,8 @@ function SiteNav({ offers }) {
       <div className="site-nav-in">
         <a href="#top" className="logo"><span className="logo-drop"><Icons.drop /></span><span>{t('بسمة')}<small>{t('للمياه')}</small></span></a>
         <nav className="site-links" onClick={() => setOpen(false)}>
-          {links.map(([h, l]) => <a key={h} href={h}>{t(l)}</a>)}
-          <Link to="/login" className="staff">{t('دخول الموظفين')}</Link>
+          {links.map(([h, l, ic]) => { const Ic = Icons[ic]; return <a key={h} href={h}><Ic /><span>{t(l)}</span></a>; })}
+          <Link to="/login" className="staff"><Icons.login /><span>{t('دخول الموظفين')}</span></Link>
         </nav>
         <div className="site-nav-end">
           <LangToggle />
