@@ -208,6 +208,13 @@ export default function PublicOrder() {
 
   const addOne = (p) => setCart({ ...cart, [p.id]: (cart[p.id] || 0) + 1 });
 
+  // links like basmawater.net/#order: jump there once the page has drawn
+  useEffect(() => {
+    if (!cat || !window.location.hash) return;
+    const el = document.getElementById(window.location.hash.slice(1));
+    if (el) el.scrollIntoView();
+  }, [cat]);
+
   return (
     <div className="site" id="top">
       <SiteNav offers={bundles.length > 0} />
