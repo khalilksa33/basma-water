@@ -309,6 +309,44 @@ test('product photos and edits; driver profiles track sales', { skip }, async ()
   assert.equal((await d('GET', '/api/drivers/summary')).status, 403);
 });
 
+test('delivery time, mosque delivery, on-the-way tracking and ratings', { skip }, async () => {
+  const a = client();
+  await a('POST', '/api/auth/login', { phone: '0500000001', password: 'admin-pass' });
+  const p = client();
+  const bad = await p('POST', '/api/public/order', { name: 'x', phone: '0558000001', district: 'النرجس', items: [{ product_id: ids.water, qty: 1 }], slot: 'asap', scheduled_for: '2099-01-01' });
+  assert.equal(bad.status, 400);
+  const web = await p('POST', '/api/public/order', {
+    name: 'متبرع', phone: '0558000001', items: [{ product_id: ids.water, qty: 10 }], slot: 'evening', pay_with: 'transfer',
+    deliver_to: { kind: 'mosque', name: 'جامع الراجحي', district: 'الملقا', map_url: 'https://maps.app.goo.gl/x' },
+  });
+  assert.equal(web.status, 201, JSON.stringify(web.data));
+  const order = (await a('GET', '/api/orders?status=open')).data.find((x) => x.number === web.data.number);
+  assert.equal(order.deliver_to.name, 'جامع الراجحي');
+  assert.equal(order.slot, 'evening');
+  assert.equal(order.pay_with, 'transfer');
+
+  // assign → driver taps "on my way" → tracking shows it
+  assert.equal((await a('PUT', `/api/orders/${order.id}`, { driver_id: ids.driver })).status, 200);
+  const d = client();
+  await d('POST', '/api/auth/login', { phone: '0500000002', password: 'driver-pass' });
+  assert.equal((await d('POST', `/api/orders/${order.id}/depart`)).status, 200);
+  let tr = (await p('GET', `/api/public/track?number=${web.data.number}&phone=0558000001`)).data;
+  assert.ok(tr.timeline.assigned && tr.timeline.departed);
+  assert.equal(tr.driver, 'Driver');
+  assert.equal(tr.can_rate, false);
+  assert.equal((await p('POST', '/api/public/rate', { number: web.data.number, phone: '0558000001', stars: 5 })).status, 409);
+
+  assert.equal((await d('POST', `/api/orders/${order.id}/deliver`, { payment: { method: 'transfer' } })).status, 200);
+  tr = (await p('GET', `/api/public/track?number=${web.data.number}&phone=0558000001`)).data;
+  assert.equal(tr.can_rate, true);
+  assert.equal((await p('POST', '/api/public/rate', { number: web.data.number, phone: '0558000009', stars: 5 })).status, 404);
+  assert.equal((await p('POST', '/api/public/rate', { number: web.data.number, phone: '0558000001', stars: 4, comment: 'ممتاز' })).status, 200);
+  assert.equal((await p('POST', '/api/public/rate', { number: web.data.number, phone: '0558000001', stars: 1 })).status, 409);
+  const prof = (await a('GET', `/api/drivers/${ids.driver}/profile`)).data;
+  assert.ok(prof.totals.ratings >= 1 && prof.reviews.some((r) => r.comment === 'ممتاز'));
+  assert.ok((await a('GET', '/api/dashboard')).data.rating.n >= 1);
+});
+
 test('first-run setup: needs the code, creates up to 5 users with an admin first, then locks', { skip }, async () => {
   const code = 'TEST-SETUP-CODE';
   process.env.SETUP_CODE_SHA256 = (await import('node:crypto')).createHash('sha256').update(code).digest('hex');

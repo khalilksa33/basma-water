@@ -49,6 +49,9 @@ export function todayRiyadh() {
 
 const labels = (map) => new Proxy(map, { get: (m, k) => translate(m[k]) });
 export const statusLabel = labels({ new: 'جديد', assigned: 'مع السائق', delivered: 'مُسلَّم', cancelled: 'ملغي' });
+export const slotLabel = labels({ asap: 'بأسرع وقت', morning: 'صباحًا (8–12)', afternoon: 'بعد الظهر (12–5)', evening: 'مساءً (5–10)' });
+export const payLabel = labels({ cash: 'كاش', transfer: 'تحويل' });
+export const Stars = ({ n }) => <span className="stars" aria-label={`${n}/5`}>{'★'.repeat(n)}<span className="off">{'★'.repeat(5 - n)}</span></span>;
 export const sourceLabel = labels({ phone: 'اتصال', whatsapp: 'واتساب', web: 'الموقع الإلكتروني', walkin: 'مباشر', excel: 'إكسل', subscription: 'اشتراك' });
 export const levelLabel = labels({ ok: 'ضمن المهلة', yellow: 'أكثر من أسبوع', orange: 'أسبوعان فأكثر', red: '30 يوم فأكثر' });
 

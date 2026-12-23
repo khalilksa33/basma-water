@@ -74,6 +74,17 @@ const OrderSchema = new Schema({
   coupons_used: { type: Number, default: 0 },
   subscription: { type: ObjectId, ref: 'Subscription', index: true },
   bundle_request: { type: ObjectId, ref: 'Bundle' }, // offer the customer asked for (sold on delivery)
+  // delivery time the customer picked (ideas from Abar): as soon as possible or a part of the day
+  slot: { type: String, enum: ['asap', 'morning', 'afternoon', 'evening'] },
+  pay_with: { type: String, enum: ['cash', 'transfer'] },
+  // water sent to a mosque as a donation (the customer is the donor)
+  deliver_to: {
+    kind: { type: String, enum: ['mosque'] },
+    name: String, district: String, map_url: String,
+  },
+  assigned_at: String,
+  departed_at: String, // driver tapped "on my way"
+  rating: { stars: Number, comment: String, at: String },
   notes: String,
   items: [OrderItemSchema],
   created_by: { type: ObjectId, ref: 'User' },

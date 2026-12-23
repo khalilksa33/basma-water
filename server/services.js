@@ -124,7 +124,10 @@ async function priceItems(items, session) {
   });
 }
 
-export async function createOrder({ customer_id, items, source = 'phone', driver_id = null, scheduled_for = null, notes = null, created_by = null }) {
+export async function createOrder({
+  customer_id, items, source = 'phone', driver_id = null, scheduled_for = null, notes = null, created_by = null,
+  slot = null, pay_with = null, deliver_to = null,
+}) {
   return withTxn(async (session) => {
     if (!mongoose.isValidObjectId(customer_id) || !(await Customer.exists({ _id: customer_id }).session(session))) {
       throw new HttpError(400, 'العميل غير موجود');
@@ -136,6 +139,8 @@ export async function createOrder({ customer_id, items, source = 'phone', driver
       number: await nextOrderNumber(session), customer: customer_id, source,
       status: driver_id ? 'assigned' : 'new', driver: driver_id || undefined,
       scheduled_for: scheduled_for || today(), total, notes, items: lines,
+      slot: slot || undefined, pay_with: pay_with || undefined, deliver_to: deliver_to || undefined,
+      assigned_at: driver_id ? now() : undefined,
       created_by: created_by || undefined, created_at: now(),
     }], so(session));
     return String(order._id);
@@ -401,7 +406,7 @@ export async function runSubscriptions(date = today()) {
       const qty = sub.qty;
       await Order.create([{
         number: await nextOrderNumber(session), customer: sub.customer, source: 'subscription', subscription: sub._id,
-        status: sub.driver ? 'assigned' : 'new', driver: sub.driver || undefined,
+        status: sub.driver ? 'assigned' : 'new', driver: sub.driver || undefined, assigned_at: sub.driver ? now() : undefined,
         scheduled_for: sub.next_date < date ? date : sub.next_date,
         total: round2(qty * product.unit_price), notes: sub.notes || undefined, created_at: now(),
         items: [{ product: product._id, name: product.name, qty, unit_price: product.unit_price, unit_cost: product.unit_cost,

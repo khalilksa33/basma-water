@@ -65,6 +65,10 @@ function orderOut(o) {
     coupons_used: o.coupons_used || 0, subscription_id: o.subscription ? String(o.subscription) : null,
     bundle_request: o.bundle_request && o.bundle_request._id ? bundleOut(o.bundle_request) : null,
     customer_coupons: c?.coupons ?? null,
+    slot: o.slot || null, pay_with: o.pay_with || null,
+    deliver_to: o.deliver_to?.kind ? { kind: o.deliver_to.kind, name: o.deliver_to.name, district: o.deliver_to.district || null, map_url: o.deliver_to.map_url || null } : null,
+    assigned_at: o.assigned_at || null, departed_at: o.departed_at || null,
+    rating: o.rating?.stars ? { stars: o.rating.stars, comment: o.rating.comment || null, at: o.rating.at } : null,
     customer_id: String(c ? c._id : o.customer),
     customer_name: c?.name, customer_phone: c?.phone || null, district: c?.district || null,
     address: c?.address || null, map_url: c?.map_url || null, empties_held: c?.empties_held ?? null,
@@ -77,6 +81,18 @@ function orderOut(o) {
 }
 
 const CUSTOMER_FIELDS = 'name phone district address map_url empties_held coupons';
+const SLOTS = ['asap', 'morning', 'afternoon', 'evening'];
+const optSlot = (v) => {
+  if (v == null || v === '') return null;
+  if (!SLOTS.includes(v)) throw new HttpError(400, 'وقت التوصيل غير صالح');
+  return v;
+};
+const optPay = (v) => (v === 'cash' || v === 'transfer' ? v : null);
+const httpsUrl = (v, label) => {
+  const u = str(v, label, { max: 500 });
+  if (u && !/^https:\/\/\S+$/i.test(u)) throw new HttpError(400, `${label}: يجب أن يبدأ بـ https://`);
+  return u || undefined;
+};
 const BUNDLE_FIELDS = 'name name_en coupons free_bottles price public active';
 
 export function apiRouter() {
@@ -131,7 +147,22 @@ export function apiRouter() {
     const name = str(req.body.name, 'الاسم', { max: 120, required: true });
     const phone = normPhone(req.body.phone);
     if (!phone || !/^05\d{8}$/.test(phone)) throw new HttpError(400, 'رقم الجوال غير صالح (05XXXXXXXX)');
-    const district = str(req.body.district, 'الحي', { max: 120, required: true });
+    let deliver_to = null;
+    if (req.body.deliver_to?.kind === 'mosque') {
+      deliver_to = {
+        kind: 'mosque',
+        name: str(req.body.deliver_to.name, 'اسم المسجد', { max: 120, required: true }),
+        district: str(req.body.deliver_to.district, 'حي المسجد', { max: 120, required: true }),
+        map_url: httpsUrl(req.body.deliver_to.map_url, 'رابط موقع المسجد'),
+      };
+    }
+    const district = deliver_to
+      ? (str(req.body.district, 'الحي', { max: 120 }) || deliver_to.district)
+      : str(req.body.district, 'الحي', { max: 120, required: true });
+    const slot = optSlot(req.body.slot) || 'asap';
+    const day = ymd(req.body.scheduled_for, 'يوم التوصيل') || today();
+    if (day < today() || day > addDays(today(), 7)) throw new HttpError(400, 'اختر يوم توصيل خلال الأسبوع القادم');
+    if (slot === 'asap' && day !== today()) throw new HttpError(400, 'التوصيل الفوري لليوم فقط');
     const address = str(req.body.address, 'العنوان', { max: 255 });
     // cart: items[] (older form: product_id + qty)
     const raw = Array.isArray(req.body.items) ? req.body.items : (req.body.product_id ? [{ product_id: req.body.product_id, qty: req.body.qty }] : []);
@@ -156,6 +187,7 @@ export function apiRouter() {
     const customer_id = await withTxn((session) => findOrCreateCustomer({ name, phone, district, address }, session));
     const oid = await createOrder({
       customer_id, items, source: 'web', notes: str(req.body.notes, 'الملاحظات', { max: 500 }),
+      scheduled_for: day, slot, pay_with: optPay(req.body.pay_with), deliver_to,
     });
     if (bundle) await Order.updateOne({ _id: oid }, { $set: { bundle_request: bundle._id } });
     if (every) {
@@ -180,10 +212,38 @@ export function apiRouter() {
     if (!/^B-\d{1,8}$/.test(number) || !phone) throw new HttpError(400, 'أدخل رقم الطلب ورقم الجوال');
     const o = await Order.findOne({ number }).populate('customer', 'phone coupons').lean();
     if (!o || o.customer?.phone !== phone) throw new HttpError(404, 'لم نجد طلبًا بهذا الرقم والجوال');
+    let driver = null;
+    if (o.driver) driver = (await User.findById(o.driver, 'name').lean())?.name?.split(/\s+/)[0] || null;
     res.json({
       number: o.number, status: o.status, scheduled_for: o.scheduled_for || null, delivered_on: o.delivered_on || null,
-      total: o.total, items: o.items.map((i) => ({ name: i.name, qty: i.qty })), coupons: o.customer?.coupons || 0,
+      slot: o.slot || null, total: o.total, items: o.items.map((i) => ({ name: i.name, qty: i.qty })), coupons: o.customer?.coupons || 0,
+      deliver_to: o.deliver_to?.kind ? { kind: o.deliver_to.kind, name: o.deliver_to.name } : null,
+      driver, timeline: {
+        created: o.created_at || null, assigned: o.assigned_at || (o.driver ? o.created_at : null),
+        departed: o.departed_at || null, delivered: o.delivered_at || null,
+      },
+      rating: o.rating?.stars ? { stars: o.rating.stars, comment: o.rating.comment || null } : null,
+      can_rate: o.status === 'delivered' && !o.rating?.stars,
     });
+  }));
+
+  // the customer rates a delivered order once (from the tracking page)
+  const rateLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 10, standardHeaders: true, legacyHeaders: false });
+  r.post('/public/rate', rateLimiter, ah(async (req, res) => {
+    const number = String(req.body.number || '').trim().toUpperCase();
+    const phone = normPhone(req.body.phone);
+    if (!/^B-\d{1,8}$/.test(number) || !phone) throw new HttpError(400, 'أدخل رقم الطلب ورقم الجوال');
+    const stars = Number(req.body.stars);
+    if (!Number.isInteger(stars) || stars < 1 || stars > 5) throw new HttpError(400, 'اختر من 1 إلى 5 نجوم');
+    const comment = str(req.body.comment, 'التعليق', { max: 500 });
+    const o = await Order.findOne({ number }).populate('customer', 'phone').lean();
+    if (!o || o.customer?.phone !== phone) throw new HttpError(404, 'لم نجد طلبًا بهذا الرقم والجوال');
+    const n = await Order.updateOne(
+      { _id: o._id, status: 'delivered', 'rating.stars': { $exists: false } },
+      { $set: { rating: { stars, comment: comment || undefined, at: now() } } },
+    );
+    if (!n.modifiedCount) throw new HttpError(409, 'تم تقييم هذا الطلب مسبقًا أو لم يُسلَّم بعد');
+    res.json({ ok: true });
   }));
 
   // ---------- first-run setup: create up to 5 users (the first is the admin) ----------
@@ -280,6 +340,13 @@ export function apiRouter() {
         sold_today: round2(cpDay.v), sold_month: round2(cpMonth.v), booklets_month: cpMonth.n,
       },
       subscriptions: { active: subsActive, due: subsDue, pending: subsPending },
+      rating: await (async () => {
+        const [r] = await Order.aggregate([
+          { $match: { 'rating.stars': { $gte: 1 }, delivered_on: { $gte: monthStart, $lte: t } } },
+          { $group: { _id: null, avg: { $avg: '$rating.stars' }, n: { $sum: 1 }, low: { $sum: { $cond: [{ $lte: ['$rating.stars', 2] }, 1, 0] } } } },
+        ]);
+        return r ? { avg: round2(r.avg), n: r.n, low: r.low } : { avg: null, n: 0, low: 0 };
+      })(),
       today: { sales: round2(day.v + cpDay.v), orders: day.n, cash: pick(payToday, 'cash'), transfer: pick(payToday, 'transfer') },
       month: {
         sales: monthSales, orders: month.n, gross_profit: gross, expenses, net_profit: round2(gross - expenses),
@@ -467,6 +534,7 @@ export function apiRouter() {
       customer_id, items: req.body.items, source,
       driver_id: optId(req.body.driver_id, 'السائق'),
       scheduled_for: ymd(req.body.scheduled_for, 'التاريخ'),
+      slot: optSlot(req.body.slot), pay_with: optPay(req.body.pay_with),
       notes: str(req.body.notes, 'الملاحظات', { max: 1000 }), created_by: req.user.id,
     });
     res.status(201).json({ id: oid });
@@ -481,10 +549,12 @@ export function apiRouter() {
     if ('driver_id' in req.body) {
       const d = optId(req.body.driver_id, 'السائق');
       if (d && !(await User.exists({ _id: d, active: true }))) throw new HttpError(400, 'السائق غير موجود');
-      if (d) set.driver = d; else unset.driver = 1;
+      if (d) { set.driver = d; set.assigned_at = now(); } else { unset.driver = 1; unset.assigned_at = 1; }
+      unset.departed_at = 1; // a new driver has not left yet
       set.status = d ? 'assigned' : 'new';
     }
     if ('scheduled_for' in req.body) set.scheduled_for = ymd(req.body.scheduled_for, 'التاريخ');
+    if ('slot' in req.body) { const v = optSlot(req.body.slot); if (v) set.slot = v; else unset.slot = 1; }
     if ('notes' in req.body) set.notes = str(req.body.notes, 'الملاحظات', { max: 1000 });
     const n = await Order.updateOne({ _id: oid, status: { $in: ['new', 'assigned'] } }, { $set: set, $unset: unset });
     if (!n.matchedCount) throw new HttpError(409, 'تغيّرت حالة الطلب — حدّث الصفحة');
@@ -498,6 +568,15 @@ export function apiRouter() {
       delivered_on: req.user.role === 'admin' ? ymd(req.body.delivered_on, 'التاريخ') : null,
     });
     res.json(result);
+  }));
+
+  // driver: "I'm on my way" — shows on the customer's tracking page
+  r.post('/orders/:id/depart', ah(async (req, res) => {
+    const filter = { _id: id(req.params.id), status: 'assigned' };
+    if (req.user.role === 'driver') filter.driver = req.user.id;
+    const n = await Order.updateOne(filter, { $set: { departed_at: now() } });
+    if (!n.matchedCount) throw new HttpError(409, 'الطلب غير مسند لك أو تغيّرت حالته');
+    res.json({ ok: true });
   }));
 
   r.post('/orders/:id/cancel', requireAdmin, ah(async (req, res) => {
@@ -776,7 +855,7 @@ export function apiRouter() {
   r.get('/drivers/summary', requireAdmin, ah(async (req, res) => {
     const month = monthOf(req.query.month);
     const re = { $regex: `^${month}-` };
-    const [drivers, sales, pays, held] = await Promise.all([
+    const [drivers, sales, pays, held, rates] = await Promise.all([
       User.find({ role: 'driver' }, 'name phone active vehicle').sort({ active: -1, name: 1 }).lean(),
       Order.aggregate([
         { $match: { status: 'delivered', delivered_on: re, driver: { $ne: null } } },
@@ -791,9 +870,13 @@ export function apiRouter() {
         { $match: { method: 'cash', settled_at: null } },
         { $group: { _id: '$received_by', v: { $sum: '$amount' } } },
       ]),
+      Order.aggregate([
+        { $match: { 'rating.stars': { $gte: 1 }, delivered_on: re, driver: { $ne: null } } },
+        { $group: { _id: '$driver', avg: { $avg: '$rating.stars' }, n: { $sum: 1 } } },
+      ]),
     ]);
     const by = (rows) => new Map(rows.map((x) => [String(x._id), x]));
-    const s = by(sales); const h = by(held);
+    const s = by(sales); const h = by(held); const rt = by(rates);
     const pay = new Map();
     for (const p of pays) {
       const k = String(p._id.u); const e = pay.get(k) || { cash: 0, transfer: 0 };
@@ -807,6 +890,7 @@ export function apiRouter() {
           id: k, name: d.name, phone: d.phone, active: d.active, vehicle: d.vehicle || null,
           orders: x.orders || 0, units: x.units || 0, sales: round2(x.sales || 0),
           cash: pay.get(k)?.cash || 0, transfer: pay.get(k)?.transfer || 0, cash_held: round2(h.get(k)?.v || 0),
+          rating: rt.get(k) ? round2(rt.get(k).avg) : null, ratings: rt.get(k)?.n || 0,
         };
       }),
     });
@@ -822,7 +906,7 @@ export function apiRouter() {
     const re = { $regex: `^${month}-` };
     const driver = new mongoose.Types.ObjectId(uid);
     const [orders, days, pays, held, life, products] = await Promise.all([
-      Order.find({ driver, status: 'delivered', delivered_on: re }, 'number customer total delivered_on items coupons_used empties_collected')
+      Order.find({ driver, status: 'delivered', delivered_on: re }, 'number customer total delivered_on items coupons_used empties_collected rating')
         .populate('customer', 'name code district').sort({ delivered_on: -1, _id: -1 }).lean(),
       Payment.aggregate([
         { $match: { received_by: driver, paid_on: re } },
@@ -865,7 +949,12 @@ export function apiRouter() {
         customers: new Set(orders.map((o) => String(o.customer?._id || o.customer))).size,
         days_worked: new Set(orders.map((o) => o.delivered_on)).size,
         cash_held: round2(held[0]?.v || 0),
+        rating: (() => { const r = orders.filter((o) => o.rating?.stars); return r.length ? round2(r.reduce((a, o) => a + o.rating.stars, 0) / r.length) : null; })(),
+        ratings: orders.filter((o) => o.rating?.stars).length,
       },
+      reviews: orders.filter((o) => o.rating?.stars).slice(0, 20).map((o) => ({
+        number: o.number, stars: o.rating.stars, comment: o.rating.comment || null, customer_name: o.customer?.name || null, date: o.delivered_on,
+      })),
       lifetime: { orders: life[0]?.orders || 0, sales: round2(life[0]?.sales || 0), first: life[0]?.first || null },
       products: products.map((p) => ({ name: p._id, qty: p.qty, value: round2(p.value) })),
       days: [...daily.values()].sort((a, b) => (a.date < b.date ? 1 : -1)),
@@ -873,6 +962,7 @@ export function apiRouter() {
         id: String(o._id), number: o.number, total: o.total, delivered_on: o.delivered_on,
         customer_id: o.customer?._id ? String(o.customer._id) : null, customer_name: o.customer?.name || null,
         district: o.customer?.district || null, units: o.items.reduce((a, i) => a + i.qty, 0),
+        stars: o.rating?.stars || null,
       })),
     });
   }));

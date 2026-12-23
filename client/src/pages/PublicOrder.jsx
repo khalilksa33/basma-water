@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { api, sar, useApi, useSubmit, ErrorBox, statusLabel, Badge, statusTone } from '../lib.jsx';
-import { translate as t, LangToggle } from '../i18n.jsx';
+import { api, sar, useApi, useSubmit, ErrorBox, statusLabel, Badge, statusTone, slotLabel, payLabel, Stars, todayRiyadh } from '../lib.jsx';
+import { translate as t, LangToggle, currentLang } from '../i18n.jsx';
 import { bundleName, freqLabel } from './Plans.jsx';
 import { ProductImg, Gallon, Bottle, Carton, Icons } from '../art.jsx';
 
@@ -23,7 +23,28 @@ const SEGMENTS = [
   ['home', 'المنازل والأفراد', 'اطلب عدد الجوالين اللي تحتاجه وقت ما تحب.'],
   ['building', 'الشركات والمساجد والمدارس', 'أسعار خاصة للكميات الكبيرة والتوريد المنتظم.'],
   ['ticket', 'دفاتر الكوبونات', 'ادفع مرة واحدة ونخصم جالونًا مع كل توصيلة.'],
+  ['gift', 'سقيا المساجد', 'أرسل الماء لأي مسجد في الرياض صدقة باسمك.'],
 ];
+
+const FAQ = [
+  ['متى يوصل طلبي؟', 'تختار التوصيل بأسرع وقت اليوم، أو يومًا خلال الأسبوع القادم وفترة صباحية أو بعد الظهر أو مسائية.'],
+  ['هل يوجد رسوم توصيل؟', 'الأسعار المعروضة شاملة التوصيل داخل الرياض، والجالون الفاضي مجاني.'],
+  ['كيف أدفع؟', 'عند الاستلام كاش أو تحويل بنكي. اختر الطريقة المناسبة عند الطلب.'],
+  ['هل أقدر أرسل مياه لمسجد؟', 'نعم، اختر «لمسجد (صدقة)» واكتب اسم المسجد وحيّه، ونوصلها باسمك.'],
+  ['كيف أعرف وين وصل طلبي؟', 'من «تتبّع الطلب» برقم الطلب وجوالك: تشوف متى استلمه السائق ومتى طلع لك ومتى سُلِّم.'],
+  ['عندي شركة أو كمية كبيرة؟', 'تواصل معنا بالواتساب ونرسل لك عرض سعر خاص وتوريد منتظم.'],
+];
+
+/** the next 7 days as yyyy-mm-dd with a short label */
+function nextDays() {
+  const base = new Date(`${todayRiyadh()}T12:00:00Z`);
+  const wd = new Intl.DateTimeFormat(currentLang() === 'en' ? 'en' : 'ar', { weekday: 'short', timeZone: 'UTC' });
+  return Array.from({ length: 7 }, (_, i) => {
+    const d = new Date(base); d.setUTCDate(d.getUTCDate() + i);
+    const v = d.toISOString().slice(0, 10);
+    return { v, label: i === 0 ? t('اليوم') : i === 1 ? t('بكرة') : wd.format(d), sub: v.slice(8) + '/' + v.slice(5, 7) };
+  });
+}
 
 function Qty({ value, onChange }) {
   return (
@@ -35,6 +56,34 @@ function Qty({ value, onChange }) {
   );
 }
 
+function Rate({ r, f, onDone }) {
+  const [stars, setStars] = useState(0);
+  const [comment, setComment] = useState('');
+  const [send, busy, error] = useSubmit(async () => {
+    await api('POST', '/public/rate', { number: f.number.trim(), phone: f.phone.trim(), stars, comment });
+    onDone({ stars, comment });
+  });
+  if (r.rating) return <div className="rated"><Stars n={r.rating.stars} /> {t('شكرًا على تقييمك!')}</div>;
+  if (!r.can_rate) return null;
+  return (
+    <div className="rate">
+      <b>{t('كيف كانت التوصيلة؟')}</b>
+      <div className="star-pick" role="radiogroup" aria-label={t('التقييم')}>
+        {[1, 2, 3, 4, 5].map((n) => (
+          <button type="button" key={n} role="radio" aria-checked={stars === n} className={n <= stars ? 'on' : ''} onClick={() => setStars(n)} aria-label={`${n}`}>★</button>
+        ))}
+      </div>
+      {stars > 0 && (
+        <>
+          <textarea rows="2" placeholder={t('ملاحظة (اختياري)')} value={comment} onChange={(e) => setComment(e.target.value)} maxLength="500" />
+          <ErrorBox error={error} />
+          <button type="button" className="btn primary" disabled={busy} onClick={() => send()}>{t('أرسل التقييم')}</button>
+        </>
+      )}
+    </div>
+  );
+}
+
 function Track() {
   const [f, setF] = useState({ number: '', phone: '' });
   const [r, setR] = useState(null);
@@ -42,6 +91,13 @@ function Track() {
     e.preventDefault();
     setR(await api('GET', `/public/track?number=${encodeURIComponent(f.number.trim())}&phone=${encodeURIComponent(f.phone.trim())}`));
   });
+  const tm = (v) => (v ? v.slice(11, 16) : '');
+  const steps = r ? [
+    ['created', t('استلمنا طلبك'), r.timeline.created],
+    ['assigned', r.driver ? t('مع السائق {n}', { n: r.driver }) : t('تجهيز الطلب'), r.timeline.assigned],
+    ['departed', t('في الطريق إليك'), r.timeline.departed || (r.status === 'delivered' ? r.timeline.delivered : null)],
+    ['delivered', t('تم التسليم'), r.timeline.delivered],
+  ] : [];
   return (
     <form className="card form" onSubmit={go}>
       <h3><Icons.search /> {t('تتبّع طلبك')}</h3>
@@ -54,9 +110,22 @@ function Track() {
       {r && (
         <div className="stack">
           <div className="item-head"><strong>{r.number}</strong><Badge tone={statusTone[r.status]}>{statusLabel[r.status]}</Badge></div>
-          <div className="muted small">{r.items.map((i) => `${i.qty} × ${i.name}`).join('، ')}</div>
-          <div className="small">{r.delivered_on ? t('سُلِّم في {d}', { d: r.delivered_on }) : t('موعد التوصيل: {d}', { d: r.scheduled_for || '—' })}</div>
+          <div className="muted small">
+            {r.items.map((i) => `${i.qty} × ${i.name}`).join('، ')}
+            {r.deliver_to && ` · 🕌 ${r.deliver_to.name}`}
+          </div>
+          {r.status === 'cancelled' ? <p className="alert">{t('هذا الطلب ملغي — تواصل معنا إن احتجت مساعدة.')}</p> : (
+            <ol className="timeline">
+              {steps.map(([k, label, at]) => (
+                <li key={k} className={at ? 'done' : ''}><span className="dot" /><span>{label}</span><span className="muted small">{tm(at)}</span></li>
+              ))}
+            </ol>
+          )}
+          {r.status !== 'delivered' && r.status !== 'cancelled' && (
+            <div className="small">{t('موعد التوصيل: {d}', { d: r.scheduled_for || '—' })}{r.slot && ` · ${slotLabel[r.slot]}`}</div>
+          )}
           {r.coupons > 0 && <div className="small pos">{t('🎟️ رصيدك: {n} جالون مدفوع مسبقًا', { n: r.coupons })}</div>}
+          <Rate r={r} f={f} onDone={(x) => setR({ ...r, rating: x, can_rate: false })} />
         </div>
       )}
     </form>
@@ -65,7 +134,7 @@ function Track() {
 
 function SiteNav({ offers }) {
   const [open, setOpen] = useState(false);
-  const links = [['#products', 'المنتجات'], ...(offers ? [['#offers', 'العروض']] : []), ['#how', 'كيف نخدمك'], ['#track', 'تتبّع الطلب'], ['#contact', 'تواصل معنا']];
+  const links = [['#products', 'المنتجات'], ...(offers ? [['#offers', 'العروض']] : []), ['#how', 'كيف نخدمك'], ['#track', 'تتبّع الطلب'], ['#faq', 'الأسئلة'], ['#contact', 'تواصل معنا']];
   useEffect(() => {
     const close = () => setOpen(false);
     window.addEventListener('hashchange', close);
@@ -97,6 +166,13 @@ export default function PublicOrder() {
   const [bundleId, setBundleId] = useState('');
   const [every, setEvery] = useState(0);
   const [f, setF] = useState({ name: '', phone: '', district: '', address: '', notes: '', website: '' });
+  const [dest, setDest] = useState('home');
+  const [mosque, setMosque] = useState({ name: '', district: '', map_url: '' });
+  const days = nextDays();
+  const [day, setDay] = useState(days[0].v);
+  const [slot, setSlot] = useState('asap');
+  const [pay, setPay] = useState('cash');
+  const pickDay = (v) => { setDay(v); if (v !== days[0].v && slot === 'asap') setSlot('morning'); };
   const [done, setDone] = useState(null);
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
 
@@ -123,6 +199,8 @@ export default function PublicOrder() {
     const r = await api('POST', '/public/order', {
       ...f, items: lines.map((l) => ({ product_id: l.id, qty: l.qty })),
       bundle_id: bundle?.id, every_days: canRepeat && every ? every : undefined,
+      scheduled_for: day, slot, pay_with: pay,
+      deliver_to: dest === 'mosque' ? { kind: 'mosque', ...mosque } : undefined,
     });
     setDone(r);
     document.getElementById('order')?.scrollIntoView({ behavior: 'smooth' });
@@ -140,6 +218,7 @@ export default function PublicOrder() {
             <span className="chip"><Icons.truck /> {t('توصيل سريع لجميع أنحاء الرياض')}</span>
             <h1>{t('راحة بيتك تبدأ من قطرة…')} <span className="accent">{t('بسمة للمياه')}</span></h1>
             <p className="lead">{t('مياه نقية – توصيل سريع – اشتراك يوفر عليك الوقت والجهد')}</p>
+            <p className="audience">{t('للمنازل · للمساجد · للشركات')}</p>
             <div className="hero-chips">
               <span><Icons.gift /> {t('الجالون الفاضي مجانًا')}</span>
               <span><Icons.cash /> {t('الدفع عند الاستلام')}</span>
@@ -239,10 +318,41 @@ export default function PublicOrder() {
               <p className="muted">{t('بنتواصل معك لتأكيد موعد التوصيل. الدفع عند الاستلام كاش أو تحويل.')}</p>
               <p className="muted small">{t('احتفظ برقم الطلب لتتبّعه من أسفل الصفحة.')}</p>
               <button className="btn" onClick={() => { setDone(null); setCart({}); setBundleId(''); setEvery(0); }}>{t('طلب جديد')}</button>
+              <a className="btn ghost-blue" href="#track">{t('تتبّع الطلب')}</a>
             </div>
           ) : (
             <form onSubmit={submit} className="order-grid">
               <div className="card form">
+                <h3>{t('وين نوصل؟')}</h3>
+                <div className="seg">
+                  <button type="button" className={dest === 'home' ? 'on' : ''} onClick={() => setDest('home')}>🏠 {t('لبيتي أو مكتبي')}</button>
+                  <button type="button" className={dest === 'mosque' ? 'on' : ''} onClick={() => setDest('mosque')}>🕌 {t('لمسجد (صدقة)')}</button>
+                </div>
+                {dest === 'mosque' && (
+                  <div className="mosque-box">
+                    <p className="small">{t('سقيا الماء من أفضل الصدقات — نوصلها للمسجد باسمك ونرسل لك رقم الطلب.')}</p>
+                    <div className="row2">
+                      <label>{t('اسم المسجد')}<input required value={mosque.name} onChange={(e) => setMosque({ ...mosque, name: e.target.value })} /></label>
+                      <label>{t('حي المسجد')}<input required list="districts" value={mosque.district} onChange={(e) => setMosque({ ...mosque, district: e.target.value })} /></label>
+                    </div>
+                    <label>{t('رابط موقع المسجد (اختياري)')}<input dir="ltr" inputMode="url" placeholder="https://maps.app.goo.gl/…" value={mosque.map_url} onChange={(e) => setMosque({ ...mosque, map_url: e.target.value })} /></label>
+                  </div>
+                )}
+
+                <h3>{t('متى نوصل؟')}</h3>
+                <div className="days">
+                  {days.map((d) => (
+                    <button type="button" key={d.v} className={day === d.v ? 'on' : ''} onClick={() => pickDay(d.v)}><b>{d.label}</b><small>{d.sub}</small></button>
+                  ))}
+                </div>
+                <div className="seg wrap">
+                  {['asap', 'morning', 'afternoon', 'evening'].map((k) => (
+                    <button type="button" key={k} disabled={k === 'asap' && day !== days[0].v} className={slot === k ? 'on' : ''} onClick={() => setSlot(k)}>
+                      {k === 'asap' ? '⚡ ' : ''}{slotLabel[k]}
+                    </button>
+                  ))}
+                </div>
+
                 <h3>{t('كم مرة نوصل لك؟')}</h3>
                 <div className="seg">
                   {[0, ...(cat?.frequencies || [7, 14, 30])].map((d) => (
@@ -255,9 +365,17 @@ export default function PublicOrder() {
                 <h3>{t('بياناتك')}</h3>
                 <label>{t('الاسم')}<input required value={f.name} onChange={set('name')} autoComplete="name" /></label>
                 <label>{t('رقم الجوال')}<input required inputMode="tel" placeholder="05XXXXXXXX" value={f.phone} onChange={set('phone')} autoComplete="tel" /></label>
-                <label>{t('الحي')}<input required list="districts" value={f.district} onChange={set('district')} /></label>
                 <datalist id="districts">{(cat?.districts || []).map((d) => <option key={d} value={d} />)}</datalist>
-                <label>{t('العنوان أو وصف الموقع')}<input value={f.address} onChange={set('address')} /></label>
+                {dest === 'home' && (
+                  <>
+                    <label>{t('الحي')}<input required list="districts" value={f.district} onChange={set('district')} /></label>
+                    <label>{t('العنوان أو وصف الموقع')}<input value={f.address} onChange={set('address')} /></label>
+                  </>
+                )}
+                <h3>{t('طريقة الدفع عند الاستلام')}</h3>
+                <div className="seg">
+                  {['cash', 'transfer'].map((k) => <button type="button" key={k} className={pay === k ? 'on' : ''} onClick={() => setPay(k)}>{k === 'cash' ? '💵 ' : '🏦 '}{payLabel[k]}</button>)}
+                </div>
                 <label>{t('ملاحظات')}<textarea rows="2" value={f.notes} onChange={set('notes')} /></label>
                 <input className="hp" tabIndex="-1" autoComplete="off" value={f.website} onChange={set('website')} aria-hidden="true" />
               </div>
@@ -277,6 +395,10 @@ export default function PublicOrder() {
                     {bundle && <div className="sum-row"><span>🎟️ {bundleName(bundle)}</span><span>{sar(bundle.price)}</span></div>}
                     {bundle && goods < gross && <div className="sum-row pos"><span>{t('الجوالين من الكوبونات')}</span><span>−{sar(gross - goods)}</span></div>}
                     <div className="sum-row total"><span>{t('المطلوب عند الاستلام')}</span><span>{sar(due)}</span></div>
+                    <div className="muted small">
+                      🚚 {days.find((d) => d.v === day)?.label} · {slotLabel[slot]} · {payLabel[pay]}
+                      {dest === 'mosque' && mosque.name && <> · 🕌 {mosque.name}</>}
+                    </div>
                     {every > 0 && canRepeat && <div className="muted small">{t('🔁 ثم {f}: {v} لكل توصيلة', { f: freqLabel(every), v: sar(lines[0].qty * lines[0].unit_price) })}</div>}
                   </div>
                 )}
@@ -291,6 +413,23 @@ export default function PublicOrder() {
 
       <section id="track" className="section">
         <div className="wrap narrow"><Track /></div>
+      </section>
+
+      <section id="faq" className="section">
+        <div className="wrap narrow">
+          <div className="sec-head"><span className="kicker">{t('الأسئلة')}</span><h2>{t('أسئلة شائعة')}</h2></div>
+          <div className="faq">
+            {FAQ.map(([q, a]) => <details key={q}><summary>{t(q)}</summary><p>{t(a)}</p></details>)}
+          </div>
+        </div>
+      </section>
+
+      <section className="wrap">
+        <div className="biz">
+          <span className="fico"><Icons.building /></span>
+          <div><h3>{t('طلبات الشركات والكميات الكبيرة')}</h3><p>{t('أسعار خاصة وتوريد منتظم للشركات والمساجد والمدارس والاستراحات.')}</p></div>
+          <a className="btn primary" href={waText('السلام عليكم، أبغى عرض سعر لكمية كبيرة من مياه بسمة')} target="_blank" rel="noreferrer">{t('اطلب عرض سعر')}</a>
+        </div>
       </section>
 
       <section id="contact" className="section alt">
@@ -313,7 +452,7 @@ export default function PublicOrder() {
       <footer className="site-foot">
         <div className="wrap foot-in">
           <div><b>💧 {t('مياه بسمة')}</b><p>{t('مياه نقية بتوصيل سريع واشتراكات مريحة لجميع أنحاء الرياض.')}</p></div>
-          <div className="foot-links"><a href="#products">{t('المنتجات')}</a><a href="#track">{t('تتبّع الطلب')}</a><Link to="/login">{t('دخول الموظفين')}</Link></div>
+          <div className="foot-links"><a href="#products">{t('المنتجات')}</a><a href="#track">{t('تتبّع الطلب')}</a><a href="#faq">{t('أسئلة شائعة')}</a><Link to="/login">{t('دخول الموظفين')}</Link></div>
         </div>
         <p className="center small">© {new Date().getFullYear()} {t('مياه بسمة')}</p>
       </footer>

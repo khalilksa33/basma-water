@@ -41,6 +41,7 @@ export default function Dashboard() {
         <Stat label={t('دفاتر مباعة هذا الشهر')} value={`${fmt(d.coupons.booklets_month)} · ${sar(d.coupons.sold_month)}`} to="/admin/offers" />
         <Stat label={t('اشتراكات فعّالة')} value={fmt(d.subscriptions.active)} to="/admin/subscriptions" />
         <Stat label={t('بانتظار التأكيد')} value={fmt(d.subscriptions.pending)} to="/admin/subscriptions?status=pending" tone={d.subscriptions.pending ? 'neg' : ''} />
+        <Stat label={t('تقييم العملاء هذا الشهر')} value={d.rating?.avg ? `⭐ ${d.rating.avg} (${d.rating.n})` : '—'} to="/admin/drivers" tone={d.rating?.low ? 'neg' : ''} />
       </div>
 
       <h3>{t('المخزون')}</h3>

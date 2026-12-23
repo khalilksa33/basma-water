@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
-  api, useApi, useSubmit, sar, Loading, ErrorBox, Badge, statusLabel, statusTone, sourceLabel, todayRiyadh, telLink, waLink,
+  api, useApi, useSubmit, sar, Loading, ErrorBox, Badge, statusLabel, statusTone, sourceLabel, todayRiyadh, telLink, waLink, slotLabel, Stars,
 } from '../lib.jsx';
+import { OrderTags } from './Driver.jsx';
 import { translate as t } from '../i18n.jsx';
 import DeliverForm from './DeliverForm.jsx';
 
@@ -12,10 +13,12 @@ export function OrderRow({ o, to }) {
       <div>
         <strong>{o.customer_name}</strong> <span className="muted small">{o.district}</span>
         <div className="muted small">{o.number} · {o.items?.map((i) => `${i.qty} ${i.name}`).join('، ')}</div>
+        <OrderTags o={o} />
       </div>
       <div className="item-end">
         <strong>{sar(o.total)}</strong>
         <Badge tone={statusTone[o.status]}>{statusLabel[o.status]}{o.driver_name ? ` · ${o.driver_name}` : ''}</Badge>
+        {o.rating && <Stars n={o.rating.stars} />}
       </div>
     </Link>
   );
@@ -89,7 +92,7 @@ export function NewOrder() {
   const [isNew, setIsNew] = useState(false);
   const [nc, setNc] = useState({ name: '', phone: '', district: '', address: '' });
   const [lines, setLines] = useState({});
-  const [f, setF] = useState({ source: 'phone', driver_id: '', scheduled_for: todayRiyadh(), notes: '' });
+  const [f, setF] = useState({ source: 'phone', driver_id: '', scheduled_for: todayRiyadh(), slot: '', notes: '' });
   const active = products?.filter((p) => p.active) || [];
   const total = active.reduce((s, p) => s + (Number(lines[p.id]) || 0) * Number(p.unit_price), 0);
 
@@ -140,7 +143,15 @@ export function NewOrder() {
             {drivers?.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
           </select>
         </label>
-        <label>{t('موعد التوصيل')}<input type="date" value={f.scheduled_for} onChange={(e) => setF({ ...f, scheduled_for: e.target.value })} /></label>
+        <div className="row2">
+          <label>{t('موعد التوصيل')}<input type="date" value={f.scheduled_for} onChange={(e) => setF({ ...f, scheduled_for: e.target.value })} /></label>
+          <label>{t('الوقت')}
+            <select value={f.slot} onChange={(e) => setF({ ...f, slot: e.target.value })}>
+              <option value="">{t('— بدون —')}</option>
+              {['asap', 'morning', 'afternoon', 'evening'].map((k) => <option key={k} value={k}>{slotLabel[k]}</option>)}
+            </select>
+          </label>
+        </div>
         <label>{t('ملاحظات')}<textarea rows="2" value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} /></label>
       </div>
       <ErrorBox error={error} />
@@ -184,6 +195,9 @@ export function OrderDetail() {
           {t('المصدر: {v}', { v: sourceLabel[o.source] })} · {t('الموعد: {v}', { v: o.scheduled_for || '—' })}
           {o.delivered_on && ` · ${t('سُلِّم: {v}', { v: o.delivered_on })}`} · {t('فوارغ مستلمة: {n}', { n: o.empties_collected })} · {t('فوارغ عند العميل: {n}', { n: o.empties_held })}
         </p>
+        <OrderTags o={o} />
+        {o.deliver_to?.map_url && <p><a href={o.deliver_to.map_url} target="_blank" rel="noreferrer">📍 {t('موقع المسجد')}</a></p>}
+        {o.rating && <p><Stars n={o.rating.stars} /> {o.rating.comment && <span className="muted">«{o.rating.comment}»</span>}</p>}
         {o.bundle_request && <p>🎁 {t('طلب العميل العرض: {n} ({v})', { n: o.bundle_request.name, v: sar(o.bundle_request.price) })}</p>}
         {o.source === 'subscription' && <p>🔁 {t('طلب من اشتراك دوري')}</p>}
         {o.notes && <p>📝 {o.notes}</p>}

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { api, useApi, useSubmit, sar, fmt, Loading, ErrorBox, Badge, todayRiyadh, telLink } from '../lib.jsx';
+import { api, useApi, useSubmit, sar, fmt, Loading, ErrorBox, Badge, todayRiyadh, telLink, Stars } from '../lib.jsx';
 import { translate as t } from '../i18n.jsx';
 import { Icons } from '../art.jsx';
 
@@ -46,6 +46,7 @@ export function DriversList() {
                     <div><span>{t('وحدات')}</span><b>{fmt(d.units)}</b></div>
                     <div><span>{t('المبيعات')}</span><b>{sar(d.sales)}</b></div>
                     <div><span>{t('كاش معه')}</span><b className={d.cash_held ? 'neg' : ''}>{sar(d.cash_held)}</b></div>
+                    <div><span>{t('التقييم')}</span><b>{d.rating ? `⭐ ${d.rating} (${d.ratings})` : '—'}</b></div>
                   </div>
                 </Link>
               ))}
@@ -124,6 +125,7 @@ export function DriverProfile({ self = false }) {
         <Stat label={t('أيام عمل')} value={fmt(x.days_worked)} />
         <Stat label={t('كوبونات مستخدمة')} value={fmt(x.coupons_used)} />
         <Stat label={t('كاش لم يُسلَّم (الكل)')} value={sar(x.cash_held)} tone={x.cash_held ? 'neg' : ''} />
+        <Stat label={t('تقييم العملاء')} value={x.rating ? `⭐ ${x.rating} (${x.ratings})` : '—'} />
       </div>
       <p className="muted small">{t('منذ البداية: {n} طلب · {v}', { n: fmt(p.lifetime.orders), v: sar(p.lifetime.sales) })}</p>
 
@@ -134,6 +136,20 @@ export function DriverProfile({ self = false }) {
             <thead><tr><th>{t('الصنف')}</th><th>{t('الكمية')}</th><th>{t('القيمة')}</th></tr></thead>
             <tbody>{p.products.map((r) => <tr key={r.name}><td>{r.name}</td><td>{fmt(r.qty)}</td><td>{sar(r.value)}</td></tr>)}</tbody>
           </table>
+        </>
+      )}
+
+      {p.reviews?.length > 0 && (
+        <>
+          <h3>{t('آراء العملاء')}</h3>
+          <div className="list">
+            {p.reviews.map((r) => (
+              <div key={r.number} className="item">
+                <div><Stars n={r.stars} /> {r.comment && <span>«{r.comment}»</span>}</div>
+                <div className="item-end"><span className="muted small">{r.customer_name} · {r.number}</span><span className="muted small">{r.date}</span></div>
+              </div>
+            ))}
+          </div>
         </>
       )}
 
@@ -161,7 +177,7 @@ export function DriverProfile({ self = false }) {
             {p.orders.map((o) => (
               <Link key={o.id} to={orderLink(o)} className="item">
                 <div><strong>{o.customer_name || '—'}</strong> <span className="muted small">{o.number} · {o.district || ''}</span></div>
-                <div className="item-end"><span>{sar(o.total)}</span><span className="muted small">{o.delivered_on} · {t('{n} وحدة', { n: o.units })}</span></div>
+                <div className="item-end"><span>{sar(o.total)} {o.stars && <Stars n={o.stars} />}</span><span className="muted small">{o.delivered_on} · {t('{n} وحدة', { n: o.units })}</span></div>
               </Link>
             ))}
           </div>
