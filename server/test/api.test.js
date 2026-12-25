@@ -347,6 +347,61 @@ test('delivery time, mosque delivery, on-the-way tracking and ratings', { skip }
   assert.ok((await a('GET', '/api/dashboard')).data.rating.n >= 1);
 });
 
+test('many products, drivers and customers: special prices, usual driver, bulk/auto assign, quick sale, repeat, van', { skip }, async () => {
+  const a = client();
+  await a('POST', '/api/auth/login', { phone: '0500000001', password: 'admin-pass' });
+  const d2 = await a('POST', '/api/users', { name: 'Second Driver', phone: '0500000077', password: 'driver2-pass', role: 'driver' });
+  assert.equal(d2.status, 201, JSON.stringify(d2.data));
+  assert.equal((await a('PUT', `/api/users/${d2.data.id}`, { area: 'الياسمين، حي العارض' })).status, 200);
+
+  // company with a special price and a usual driver
+  const c = await a('POST', '/api/customers', { name: 'شركة الأمل', phone: '0559000001', district: 'النرجس', driver_id: ids.driver });
+  assert.equal(c.status, 201, JSON.stringify(c.data));
+  assert.equal(c.data.driver_id, ids.driver);
+  const pr = await a('PUT', `/api/customers/${c.data.id}/prices`, { prices: [{ product_id: ids.water, price: 5 }, { product_id: ids.carton, price: '' }] });
+  assert.equal(pr.status, 200, JSON.stringify(pr.data));
+  assert.equal(pr.data.prices.length, 1);
+  const o = await a('POST', '/api/orders', { customer_id: c.data.id, items: [{ product_id: ids.water, qty: 10 }, { product_id: ids.carton, qty: 2 }] });
+  let od = (await a('GET', `/api/orders/${o.data.id}`)).data;
+  assert.equal(od.total, 57); // 10×5 special + 2×3.5
+  assert.equal(od.driver_id, ids.driver); // went to the usual driver
+  assert.equal(od.status, 'assigned');
+
+  // repeat last order
+  const rep = await a('POST', `/api/customers/${c.data.id}/repeat`, {});
+  assert.equal(rep.status, 201, JSON.stringify(rep.data));
+  assert.equal((await a('GET', `/api/orders/${rep.data.id}`)).data.total, 57);
+
+  // bulk assign both to the second driver, then unassign one
+  const bulk = await a('POST', '/api/orders/assign', { ids: [o.data.id, rep.data.id], driver_id: d2.data.id });
+  assert.equal(bulk.data.updated, 2);
+  assert.equal((await a('POST', '/api/orders/assign', { ids: [rep.data.id], driver_id: null })).data.updated, 1);
+
+  // auto-assign by district: a customer in العارض goes to the second driver (his area), the unassigned repeat goes back to the usual driver
+  const c2 = await a('POST', '/api/customers', { name: 'بيت العارض', phone: '0559000002', district: 'حي العارض' });
+  const o2 = await a('POST', '/api/orders', { customer_id: c2.data.id, items: [{ product_id: ids.water, qty: 3 }] });
+  const auto = await a('POST', '/api/orders/auto-assign');
+  assert.ok(auto.data.assigned >= 2, JSON.stringify(auto.data));
+  assert.equal((await a('GET', `/api/orders/${o2.data.id}`)).data.driver_id, d2.data.id);
+  assert.equal((await a('GET', `/api/orders/${rep.data.id}`)).data.driver_id, ids.driver);
+
+  // driver quick sale to a new walk-in customer + van sheet
+  const d = client();
+  await d('POST', '/api/auth/login', { phone: '0500000002', password: 'driver-pass' });
+  assert.equal((await d('GET', '/api/customers/lookup?phone=0559000001')).data.name, 'شركة الأمل');
+  const q = await d('POST', '/api/orders/quick', { new_customer: { phone: '0559000003', name: 'محل الطريق' }, items: [{ product_id: ids.water, qty: 4 }], payment: { method: 'cash' } });
+  assert.equal(q.status, 201, JSON.stringify(q.data));
+  assert.equal(q.data.total, 24);
+  const van = await a('PUT', '/api/van', { driver_id: ids.driver, items: [{ product_id: ids.water, loaded: 50, returned: 10 }] });
+  assert.equal(van.status, 200, JSON.stringify(van.data));
+  const mine = (await d('GET', '/api/van')).data;
+  const w = mine.rows.find((x) => x.product_id === ids.water);
+  assert.equal(w.loaded, 50);
+  assert.ok(w.delivered >= 4);
+  assert.equal(w.left, 50 - w.delivered - 10);
+  assert.equal((await d('PUT', '/api/van', { driver_id: ids.driver, items: [] })).status, 403);
+});
+
 test('first-run setup: needs the code, creates up to 5 users with an admin first, then locks', { skip }, async () => {
   const code = 'TEST-SETUP-CODE';
   process.env.SETUP_CODE_SHA256 = (await import('node:crypto')).createHash('sha256').update(code).digest('hex');

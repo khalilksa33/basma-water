@@ -30,6 +30,10 @@ const CustomerSchema = new Schema({
   empties_held: { type: Number, default: 0 },
   // prepaid gallons left from coupon booklets (كوبونات)
   coupons: { type: Number, default: 0 },
+  // usual driver: new orders for this customer go to him automatically
+  driver: { type: ObjectId, ref: 'User', index: true },
+  // special prices for this customer (e.g. companies, mosques)
+  prices: [{ _id: false, product: { type: ObjectId, ref: 'Product' }, price: Number }],
   notes: String,
   created_at: String,
 });
@@ -176,7 +180,19 @@ const SettingSchema = new Schema({ key: { type: String, unique: true }, value: S
 const CounterSchema = new Schema({ _id: String, seq: { type: Number, default: 0 } });
 
 export const User = model('User', UserSchema);
+// What a driver loaded into his van on a day and what he brought back (checked against his deliveries)
+const VanLoadSchema = new Schema({
+  driver: { type: ObjectId, ref: 'User', required: true },
+  date: { type: String, required: true },
+  items: [{ _id: false, product: { type: ObjectId, ref: 'Product' }, loaded: { type: Number, default: 0 }, returned: { type: Number, default: 0 } }],
+  note: String,
+  updated_by: { type: ObjectId, ref: 'User' },
+  updated_at: String,
+});
+VanLoadSchema.index({ driver: 1, date: 1 }, { unique: true });
+
 export const Customer = model('Customer', CustomerSchema);
+export const VanLoad = model('VanLoad', VanLoadSchema);
 export const Product = model('Product', ProductSchema);
 export const Order = model('Order', OrderSchema);
 export const Payment = model('Payment', PaymentSchema);

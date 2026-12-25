@@ -5,7 +5,7 @@ import mongoose from 'mongoose';
 import { ah, HttpError, int, num, str, ymd, now, today, round2, normPhone } from './util.js';
 import { requireUser, requireAdmin, setSession, clearSession, hashPassword, checkPassword } from './auth.js';
 import {
-  Bundle, CouponEntry, Customer, Expense, Order, Payment, Product, Purchase, StockMovement, Subscription, User,
+  Bundle, CouponEntry, Customer, Expense, Order, Payment, Product, Purchase, StockMovement, Subscription, User, VanLoad,
 } from './models.js';
 import {
   settings, customerBalances, agingLevel, createOrder, deliverOrder, cancelOrder,
@@ -32,6 +32,8 @@ const customerOut = (c) => ({
   id: String(c._id), code: c.code, name: c.name, type: c.type || 'home', phone: c.phone || null, district: c.district || null,
   address: c.address || null, map_url: c.map_url || null, empties_held: c.empties_held || 0,
   coupons: c.coupons || 0, notes: c.notes || null, created_at: c.created_at,
+  driver_id: c.driver ? String(c.driver._id || c.driver) : null, driver_name: c.driver?.name || null,
+  prices: (c.prices || []).filter((x) => x.product).map((x) => ({ product_id: String(x.product), price: x.price })),
 });
 
 const bundleOut = (b) => ({
@@ -431,9 +433,17 @@ export function apiRouter() {
     res.json({ all: summarize([...typeOf.keys()]), products: cards });
   }));
 
+  // drivers look a customer up by phone (for quick sales)
+  r.get('/customers/lookup', ah(async (req, res) => {
+    const phone = normPhone(req.query.phone);
+    if (!phone || phone.length < 9) return res.json(null);
+    const c = await Customer.findOne({ phone }, 'name district code coupons').lean();
+    res.json(c ? { id: String(c._id), name: c.name, district: c.district || null, code: c.code, coupons: c.coupons || 0 } : null);
+  }));
+
   r.get('/customers/:id', requireAdmin, ah(async (req, res) => {
     const cid = id(req.params.id);
-    const c = await Customer.findById(cid).lean();
+    const c = await Customer.findById(cid).populate('driver', 'name').lean();
     if (!c) throw new HttpError(404, 'العميل غير موجود');
     const [orders, payments, balances, s, coupons, subs] = await Promise.all([
       Order.find({ customer: cid }, 'number status source total scheduled_for delivered_on created_at coupons_used').sort({ _id: -1 }).limit(200).lean(),
@@ -468,9 +478,16 @@ export function apiRouter() {
     notes: str(body.notes, 'الملاحظات', { max: 2000 }) || undefined,
     ...(body.type === 'home' || body.type === 'company' ? { type: body.type } : {}),
   });
+  const usualDriver = async (v) => {
+    const d = optId(v, 'السائق');
+    if (d && !(await User.exists({ _id: d, role: 'driver' }))) throw new HttpError(400, 'السائق غير موجود');
+    return d;
+  };
 
   r.post('/customers', requireAdmin, ah(async (req, res) => {
     const f = customerFields(req.body);
+    const drv = await usualDriver(req.body.driver_id);
+    if (drv) f.driver = drv;
     if (f.phone && await Customer.exists({ phone: f.phone })) throw new HttpError(409, 'يوجد عميل بنفس رقم الجوال');
     const c = await withTxn(async (session) => {
       const [doc] = await Customer.create([{ type: guessCustomerType(f.name), ...f, code: await nextCustomerCode(session), created_at: now() }], session ? { session } : {});
@@ -485,10 +502,46 @@ export function apiRouter() {
     if (f.phone && await Customer.exists({ phone: f.phone, _id: { $ne: cid } })) throw new HttpError(409, 'يوجد عميل آخر بنفس رقم الجوال');
     const unset = {};
     for (const k of ['phone', 'district', 'address', 'map_url', 'notes']) if (f[k] === undefined) { delete f[k]; unset[k] = 1; }
+    if ('driver_id' in req.body) {
+      const drv = await usualDriver(req.body.driver_id);
+      if (drv) f.driver = drv; else unset.driver = 1;
+    }
     if (req.body.empties_held != null && req.body.empties_held !== '') f.empties_held = int(req.body.empties_held, 'الفوارغ');
     const c = await Customer.findByIdAndUpdate(cid, { $set: f, $unset: unset }, { new: true }).lean();
     if (!c) throw new HttpError(404, 'العميل غير موجود');
     res.json(customerOut(c));
+  }));
+
+  // special prices: [{ product_id, price }] — an empty price goes back to the normal price
+  r.put('/customers/:id/prices', requireAdmin, ah(async (req, res) => {
+    const cid = id(req.params.id);
+    if (!Array.isArray(req.body.prices)) throw new HttpError(400, 'الأسعار غير صالحة');
+    const prices = [];
+    for (const x of req.body.prices.slice(0, 200)) {
+      if (x.price == null || x.price === '') continue;
+      const pid = id(x.product_id, 'الصنف');
+      const price = num(x.price, 'السعر');
+      if (price < 0) throw new HttpError(400, 'السعر غير صالح');
+      prices.push({ product: pid, price });
+    }
+    const ids = [...new Set(prices.map((x) => String(x.product)))];
+    if (ids.length !== prices.length) throw new HttpError(400, 'صنف مكرر');
+    if ((await Product.countDocuments({ _id: { $in: ids } })) !== ids.length) throw new HttpError(400, 'صنف غير موجود');
+    const c = await Customer.findByIdAndUpdate(cid, { $set: { prices } }, { new: true }).lean();
+    if (!c) throw new HttpError(404, 'العميل غير موجود');
+    res.json(customerOut(c));
+  }));
+
+  // repeat the customer's last order (same products and quantities, today's prices)
+  r.post('/customers/:id/repeat', requireAdmin, ah(async (req, res) => {
+    const cid = id(req.params.id);
+    const last = await Order.findOne({ customer: cid, status: { $ne: 'cancelled' } }, 'items').sort({ _id: -1 }).lean();
+    if (!last) throw new HttpError(404, 'لا يوجد طلب سابق لهذا العميل');
+    const active = new Set((await Product.find({ active: true }, '_id').lean()).map((p) => String(p._id)));
+    const items = last.items.filter((i) => active.has(String(i.product))).map((i) => ({ product_id: String(i.product), qty: i.qty }));
+    if (!items.length) throw new HttpError(400, 'أصناف الطلب السابق غير متاحة');
+    const oid = await createOrder({ customer_id: cid, items, source: 'phone', created_by: req.user.id, scheduled_for: ymd(req.body.scheduled_for, 'التاريخ') });
+    res.status(201).json({ id: oid });
   }));
 
   // ---------- orders ----------
@@ -559,6 +612,71 @@ export function apiRouter() {
     const n = await Order.updateOne({ _id: oid, status: { $in: ['new', 'assigned'] } }, { $set: set, $unset: unset });
     if (!n.matchedCount) throw new HttpError(409, 'تغيّرت حالة الطلب — حدّث الصفحة');
     res.json({ ok: true });
+  }));
+
+  // assign many open orders to one driver (or unassign with driver_id null)
+  r.post('/orders/assign', requireAdmin, ah(async (req, res) => {
+    const ids = (Array.isArray(req.body.ids) ? req.body.ids : []).slice(0, 500).map((x) => id(x, 'الطلب'));
+    if (!ids.length) throw new HttpError(400, 'اختر طلبًا واحدًا على الأقل');
+    const d = optId(req.body.driver_id, 'السائق');
+    if (d && !(await User.exists({ _id: d, active: true }))) throw new HttpError(400, 'السائق غير موجود');
+    const upd = d ? { $set: { driver: d, status: 'assigned', assigned_at: now() }, $unset: { departed_at: 1 } }
+      : { $set: { status: 'new' }, $unset: { driver: 1, assigned_at: 1, departed_at: 1 } };
+    const r0 = await Order.updateMany({ _id: { $in: ids }, status: { $in: ['new', 'assigned'] } }, upd);
+    res.json({ updated: r0.modifiedCount });
+  }));
+
+  // give every unassigned open order a driver: the customer's usual driver, else the driver whose area lists the district
+  r.post('/orders/auto-assign', requireAdmin, ah(async (_req, res) => {
+    const [open, drivers] = await Promise.all([
+      Order.find({ status: 'new', driver: null }, 'customer deliver_to').populate('customer', 'driver district').lean(),
+      User.find({ role: 'driver', active: true }, 'area').lean(),
+    ]);
+    const active = new Set(drivers.map((d) => String(d._id)));
+    const norm = (x) => String(x || '').replace(/^حي\s+/, '').replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').trim();
+    const byArea = (district) => {
+      const n = norm(district);
+      if (!n) return null;
+      const hit = drivers.filter((d) => (d.area || '').split(/[,،\n]+/).some((a) => { const m = norm(a); return m && (m === n || n.includes(m) || m.includes(n)); }));
+      return hit.length === 1 ? String(hit[0]._id) : null; // only when one driver clearly covers it
+    };
+    let assigned = 0;
+    for (const o of open) {
+      const usual = o.customer?.driver && active.has(String(o.customer.driver)) ? String(o.customer.driver) : null;
+      const d = usual || byArea(o.deliver_to?.district || o.customer?.district);
+      if (!d) continue;
+      const r0 = await Order.updateOne({ _id: o._id, status: 'new' }, { $set: { driver: d, status: 'assigned', assigned_at: now() } });
+      assigned += r0.modifiedCount;
+    }
+    res.json({ assigned, left: open.length - assigned });
+  }));
+
+  // quick sale: create and deliver in one step (a driver selling on the road, or the office at the counter)
+  r.post('/orders/quick', ah(async (req, res) => {
+    let customer_id = optId(req.body.customer_id, 'العميل');
+    if (!customer_id) {
+      const nc = req.body.new_customer || {};
+      const phone = normPhone(nc.phone);
+      if (phone && !/^05\d{8}$/.test(phone)) throw new HttpError(400, 'رقم الجوال غير صالح (05XXXXXXXX)');
+      const name = str(nc.name, 'اسم العميل', { max: 120, required: !phone });
+      customer_id = await withTxn((session) => findOrCreateCustomer({
+        name: name || phone, phone, district: str(nc.district, 'الحي', { max: 120 }), address: str(nc.address, 'العنوان', { max: 255 }),
+      }, session));
+    }
+    const driver_id = req.user.role === 'driver' ? req.user.id : optId(req.body.driver_id, 'السائق');
+    const oid = await createOrder({
+      customer_id, items: req.body.items, source: req.user.role === 'driver' ? 'walkin' : 'walkin',
+      driver_id, notes: str(req.body.notes, 'الملاحظات', { max: 500 }), created_by: req.user.id,
+    });
+    try {
+      const out = await deliverOrder(oid, {
+        user: req.user, empties_collected: req.body.empties_collected, payment: req.body.payment, use_coupons: !!req.body.use_coupons,
+      });
+      res.status(201).json({ id: oid, ...out });
+    } catch (e) {
+      await Order.updateOne({ _id: oid, status: { $in: ['new', 'assigned'] } }, { $set: { status: 'cancelled' } });
+      throw e;
+    }
   }));
 
   r.post('/orders/:id/deliver', ah(async (req, res) => {
@@ -847,6 +965,52 @@ export function apiRouter() {
 
   r.get('/drivers', requireAdmin, ah(async (_req, res) => {
     res.json((await User.find({ role: 'driver', active: true }, 'name phone').sort({ name: 1 }).lean()).map(pub));
+  }));
+
+  // ---------- van loads: loaded − delivered − returned = what should still be in the van ----------
+  async function vanSheet(driverIds, date) {
+    const did = driverIds.map((x) => new mongoose.Types.ObjectId(x));
+    const [loads, sold, products] = await Promise.all([
+      VanLoad.find({ driver: { $in: did }, date }).lean(),
+      Order.aggregate([
+        { $match: { driver: { $in: did }, status: 'delivered', delivered_on: date } }, { $unwind: '$items' },
+        { $group: { _id: { d: '$driver', p: '$items.product' }, qty: { $sum: '$items.qty' } } },
+      ]),
+      Product.find({}, 'name active returnable sku').sort({ sku: 1 }).lean(),
+    ]);
+    return driverIds.map((d) => {
+      const load = loads.find((l) => String(l.driver) === d);
+      const rows = products.map((p) => {
+        const li = load?.items?.find((i) => String(i.product) === String(p._id));
+        const s0 = sold.find((x) => String(x._id.d) === d && String(x._id.p) === String(p._id));
+        const loaded = li?.loaded || 0; const returned = li?.returned || 0; const delivered = s0?.qty || 0;
+        return { product_id: String(p._id), name: p.name, active: p.active, loaded, delivered, returned, left: loaded - delivered - returned };
+      }).filter((x) => x.active || x.loaded || x.delivered || x.returned);
+      return { driver_id: d, date, saved: !!load, note: load?.note || null, updated_at: load?.updated_at || null, rows };
+    });
+  }
+
+  r.get('/van', ah(async (req, res) => {
+    const date = ymd(req.query.date, 'التاريخ') || today();
+    if (req.user.role === 'driver') return res.json((await vanSheet([req.user.id], date))[0]);
+    const drivers = await User.find({ role: 'driver', active: true }, 'name').sort({ name: 1 }).lean();
+    const sheets = await vanSheet(drivers.map((d) => String(d._id)), date);
+    res.json(sheets.map((x, i) => ({ ...x, driver_name: drivers[i].name })));
+  }));
+
+  r.put('/van', requireAdmin, ah(async (req, res) => {
+    const driver = id(req.body.driver_id, 'السائق');
+    if (!(await User.exists({ _id: driver, role: 'driver' }))) throw new HttpError(400, 'السائق غير موجود');
+    const date = ymd(req.body.date, 'التاريخ') || today();
+    const items = (Array.isArray(req.body.items) ? req.body.items : []).slice(0, 100).map((x) => ({
+      product: id(x.product_id, 'الصنف'),
+      loaded: int(x.loaded === '' || x.loaded == null ? 0 : x.loaded, 'المحمّل'),
+      returned: int(x.returned === '' || x.returned == null ? 0 : x.returned, 'المرتجع'),
+    })).filter((x) => x.loaded || x.returned);
+    await VanLoad.updateOne({ driver, date }, {
+      $set: { items, note: str(req.body.note, 'ملاحظات', { max: 300 }) || undefined, updated_by: req.user.id, updated_at: now() },
+    }, { upsert: true });
+    res.json((await vanSheet([String(driver)], date))[0]);
   }));
 
   // ---------- driver profiles (sales tracking) ----------

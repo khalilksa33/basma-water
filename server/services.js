@@ -104,7 +104,7 @@ export async function stockLevels() {
   return new Map(rows.map((r) => [String(r._id), r.stock]));
 }
 
-async function priceItems(items, session) {
+async function priceItems(items, session, customerPrices = null) {
   if (!Array.isArray(items) || items.length === 0) throw new HttpError(400, 'أضف صنفًا واحدًا على الأقل');
   const ids = [...new Set(items.map((i) => String(i.product_id)))];
   if (!ids.every((id) => mongoose.isValidObjectId(id))) throw new HttpError(400, 'صنف غير موجود');
@@ -115,7 +115,8 @@ async function priceItems(items, session) {
     if (!p) throw new HttpError(400, 'صنف غير موجود');
     const qty = Number(i.qty);
     if (!Number.isInteger(qty) || qty <= 0 || qty > 100000) throw new HttpError(400, 'الكمية غير صالحة');
-    const unit_price = i.unit_price != null && i.unit_price !== '' ? round2(Number(i.unit_price)) : p.unit_price;
+    const special = customerPrices?.get(String(p._id));
+    const unit_price = i.unit_price != null && i.unit_price !== '' ? round2(Number(i.unit_price)) : (special ?? p.unit_price);
     if (!Number.isFinite(unit_price) || unit_price < 0) throw new HttpError(400, 'السعر غير صالح');
     return {
       product: p._id, name: p.name, qty, unit_price, unit_cost: p.unit_cost,
@@ -129,11 +130,14 @@ export async function createOrder({
   slot = null, pay_with = null, deliver_to = null,
 }) {
   return withTxn(async (session) => {
-    if (!mongoose.isValidObjectId(customer_id) || !(await Customer.exists({ _id: customer_id }).session(session))) {
-      throw new HttpError(400, 'العميل غير موجود');
-    }
+    const cust = mongoose.isValidObjectId(customer_id) ? await Customer.findById(customer_id, 'driver prices', so(session)).lean() : null;
+    if (!cust) throw new HttpError(400, 'العميل غير موجود');
     if (driver_id && !(await User.exists({ _id: driver_id, active: true }).session(session))) throw new HttpError(400, 'السائق غير موجود');
-    const lines = await priceItems(items, session);
+    // no driver chosen: the customer's usual driver takes it (if still active)
+    if (!driver_id && cust.driver && (await User.exists({ _id: cust.driver, active: true, role: 'driver' }).session(session))) {
+      driver_id = String(cust.driver);
+    }
+    const lines = await priceItems(items, session, customerPriceMap(cust));
     const total = round2(lines.reduce((s, l) => s + l.line_total, 0));
     const [order] = await Order.create([{
       number: await nextOrderNumber(session), customer: customer_id, source,
@@ -145,6 +149,10 @@ export async function createOrder({
     }], so(session));
     return String(order._id);
   });
+}
+
+export function customerPriceMap(c) {
+  return new Map((c?.prices || []).filter((x) => x.product && x.price != null).map((x) => [String(x.product), round2(x.price)]));
 }
 
 /** Credit a coupon booklet to a customer (inside the caller's transaction). Returns { credit, price }. */
@@ -404,13 +412,16 @@ export async function runSubscriptions(date = today()) {
       const product = await Product.findOne({ _id: sub.product, active: true }, null, so(session)).lean();
       if (!product) return false;
       const qty = sub.qty;
+      const cust = await Customer.findById(sub.customer, 'driver prices', so(session)).lean();
+      const price = customerPriceMap(cust).get(String(product._id)) ?? product.unit_price;
+      const driver = sub.driver || cust?.driver || null;
       await Order.create([{
         number: await nextOrderNumber(session), customer: sub.customer, source: 'subscription', subscription: sub._id,
-        status: sub.driver ? 'assigned' : 'new', driver: sub.driver || undefined, assigned_at: sub.driver ? now() : undefined,
+        status: driver ? 'assigned' : 'new', driver: driver || undefined, assigned_at: driver ? now() : undefined,
         scheduled_for: sub.next_date < date ? date : sub.next_date,
-        total: round2(qty * product.unit_price), notes: sub.notes || undefined, created_at: now(),
-        items: [{ product: product._id, name: product.name, qty, unit_price: product.unit_price, unit_cost: product.unit_cost,
-          line_total: round2(qty * product.unit_price), returnable: !!product.returnable }],
+        total: round2(qty * price), notes: sub.notes || undefined, created_at: now(),
+        items: [{ product: product._id, name: product.name, qty, unit_price: price, unit_cost: product.unit_cost,
+          line_total: round2(qty * price), returnable: !!product.returnable }],
       }], so(session));
       return true;
     });

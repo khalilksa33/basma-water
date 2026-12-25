@@ -14,6 +14,7 @@ import { Products, Purchases, Expenses, Cash, Users, Reports } from './pages/Adm
 import { DriverHome, DriverDelivery, DriverCash } from './pages/Driver.jsx';
 import { Bundles, Subscriptions } from './pages/Plans.jsx';
 import { DriversList, DriverProfile } from './pages/Drivers.jsx';
+import { QuickSale, VanLoads } from './pages/Quick.jsx';
 import { Icons } from './art.jsx';
 
 function RequireRole({ role }) {
@@ -24,7 +25,29 @@ function RequireRole({ role }) {
   return <Outlet />;
 }
 
+/** On phones, tables with more than 3 columns become stacked cards: label each cell with its column title. */
+function useResponsiveTables() {
+  useEffect(() => {
+    let raf = 0;
+    const label = () => {
+      raf = 0;
+      for (const tbl of document.querySelectorAll('table.tbl, table.xl-table')) {
+        const heads = [...tbl.querySelectorAll('thead th')].map((th) => th.textContent.trim());
+        if (heads.length > 3) tbl.classList.add('rtbl'); else tbl.classList.remove('rtbl');
+        for (const tr of tbl.querySelectorAll('tbody tr, tfoot tr')) {
+          [...tr.children].forEach((td, i) => { if (heads[i] != null && td.getAttribute('data-label') !== heads[i]) td.setAttribute('data-label', heads[i]); });
+        }
+      }
+    };
+    const mo = new MutationObserver(() => { if (!raf) raf = requestAnimationFrame(label); });
+    mo.observe(document.body, { childList: true, subtree: true, characterData: true });
+    label();
+    return () => { mo.disconnect(); if (raf) cancelAnimationFrame(raf); };
+  }, []);
+}
+
 function Shell({ links }) {
+  useResponsiveTables();
   const { user, setUser } = useAuth();
   const nav = useNavigate();
   const logout = async () => { await api('POST', '/auth/logout'); setUser(null); nav('/login'); };
@@ -62,13 +85,14 @@ function Shell({ links }) {
 }
 
 const adminLinks = [
-  ['/admin', 'الرئيسية', 'dashboard'], ['/admin/orders', 'الطلبات', 'orders'], ['/admin/customers', 'العملاء', 'users'],
+  ['/admin', 'الرئيسية', 'dashboard'], ['/admin/orders', 'الطلبات', 'orders'], ['/admin/quick', 'بيع سريع', 'bolt'],
+  ['/admin/customers', 'العملاء', 'users'], ['/admin/van', 'حمولة السيارات', 'van'],
   ['/admin/subscriptions', 'الاشتراكات', 'repeat'], ['/admin/offers', 'العروض والكوبونات', 'ticket'], ['/admin/drivers', 'السائقون', 'truck'],
   ['/admin/debts', 'الآجل', 'clock'], ['/admin/cash', 'الكاش', 'cash'], ['/admin/products', 'المخزون', 'box'],
   ['/admin/purchases', 'المشتريات', 'cart'], ['/admin/expenses', 'المصروفات', 'receipt'], ['/admin/reports', 'التقارير', 'chart'],
   ['/admin/users', 'المستخدمون', 'shield'],
 ];
-const driverLinks = [['/driver', 'توصيلاتي', 'truck'], ['/driver/cash', 'الكاش معي', 'cash'], ['/driver/profile', 'ملفي ومبيعاتي', 'user']];
+const driverLinks = [['/driver', 'توصيلاتي', 'truck'], ['/driver/quick', 'بيع سريع', 'bolt'], ['/driver/cash', 'الكاش معي', 'cash'], ['/driver/profile', 'ملفي ومبيعاتي', 'user']];
 
 function App() {
   return (
@@ -88,6 +112,8 @@ function App() {
           <Route path="subscriptions" element={<Subscriptions />} />
           <Route path="offers" element={<Bundles />} />
           <Route path="drivers" element={<DriversList />} />
+          <Route path="quick" element={<QuickSale />} />
+          <Route path="van" element={<VanLoads />} />
           <Route path="drivers/:id" element={<DriverProfile />} />
           <Route path="cash" element={<Cash />} />
           <Route path="products" element={<Products />} />
@@ -103,6 +129,7 @@ function App() {
           <Route path="orders/:id" element={<DriverDelivery />} />
           <Route path="cash" element={<DriverCash />} />
           <Route path="profile" element={<DriverProfile self />} />
+          <Route path="quick" element={<QuickSale />} />
         </Route>
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />

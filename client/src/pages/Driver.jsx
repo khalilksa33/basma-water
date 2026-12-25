@@ -2,6 +2,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api, useApi, useSubmit, sar, Loading, ErrorBox, telLink, waLink, todayRiyadh, slotLabel, payLabel } from '../lib.jsx';
 import { translate as t } from '../i18n.jsx';
 import DeliverForm from './DeliverForm.jsx';
+import { MyVan } from './Quick.jsx';
 
 const SLOT_ORDER = { asap: 0, morning: 1, afternoon: 2, evening: 3 };
 const byTime = (a, b) => (a.scheduled_for || '').localeCompare(b.scheduled_for || '')
@@ -44,6 +45,7 @@ export function DriverHome() {
   return (
     <div className="stack">
       <div className="item-head"><h2>{t('توصيلات اليوم ({n})', { n: orders.length })}</h2><button className="btn" onClick={reload}>{t('تحديث')}</button></div>
+      <div className="actions"><Link className="btn" to="/driver/quick">⚡ {t('بيع سريع')}</Link></div>
       {orders.length === 0 && <p className="muted">{t('لا توجد توصيلات مسندة لك الآن')}</p>}
       {[...orders].sort(byTime).map((o) => (
         <div key={o.id} className={`card ${o.slot === 'asap' ? 'urgent' : ''}`}>
@@ -62,6 +64,7 @@ export function DriverHome() {
           </div>
         </div>
       ))}
+      <MyVan />
       {done?.length > 0 && <p className="muted small">{t('سلّمت اليوم {n} طلب بقيمة {v}', { n: done.length, v: sar(done.reduce((s, o) => s + Number(o.total), 0)) })}</p>}
     </div>
   );

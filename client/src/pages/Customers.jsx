@@ -5,6 +5,7 @@ import {
 } from '../lib.jsx';
 import { translate as t } from '../i18n.jsx';
 import { CustomerCoupons, CustomerSubscriptions } from './Plans.jsx';
+import { ProductImg } from '../art.jsx';
 
 const STATUS_LABEL = { paid: 'مسدّد', none: '—', ok: 'ضمن المهلة', yellow: 'أكثر من أسبوع', orange: 'أسبوعان فأكثر', red: '30 يوم فأكثر' };
 const TYPE_LABEL = { home: 'منزل', company: 'شركة' };
@@ -152,7 +153,8 @@ function CustomerTable() {
 }
 
 function CustomerForm({ initial, onSaved }) {
-  const [f, setF] = useState(initial || { name: '', type: '', phone: '', district: '', address: '', map_url: '', notes: '' });
+  const [drivers] = useApi('/drivers');
+  const [f, setF] = useState(initial || { name: '', type: '', phone: '', district: '', address: '', map_url: '', notes: '', driver_id: '' });
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
   const [submit, busy, error] = useSubmit(async (e) => {
     e.preventDefault();
@@ -171,6 +173,13 @@ function CustomerForm({ initial, onSaved }) {
       <label>{t('الحي')}<input value={f.district || ''} onChange={set('district')} /></label>
       <label>{t('العنوان')}<input value={f.address || ''} onChange={set('address')} /></label>
       <label>{t('رابط الموقع (قوقل ماب)')}<input dir="ltr" value={f.map_url || ''} onChange={set('map_url')} /></label>
+      <label>{t('السائق المعتاد')}
+        <select value={f.driver_id || ''} onChange={set('driver_id')}>
+          <option value="">{t('— بدون —')}</option>
+          {(drivers || []).map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+        </select>
+        <span className="muted small">{t('طلبات هذا العميل تذهب له تلقائيًا')}</span>
+      </label>
       {initial && <label>{t('الفوارغ عند العميل')}<input type="number" value={f.empties_held ?? 0} onChange={set('empties_held')} /></label>}
       <label>{t('ملاحظات')}<textarea rows="2" value={f.notes || ''} onChange={set('notes')} /></label>
       <ErrorBox error={error} />
@@ -203,6 +212,45 @@ function PaymentForm({ customer, onSaved }) {
   );
 }
 
+function CustomerPrices({ c, onSaved }) {
+  const [products] = useApi('/products');
+  const [open, setOpen] = useState(false);
+  const [vals, setVals] = useState(() => Object.fromEntries((c.prices || []).map((x) => [x.product_id, x.price])));
+  const [save, busy, error] = useSubmit(async () => {
+    await api('PUT', `/customers/${c.id}/prices`, { prices: Object.entries(vals).filter(([, v]) => v != null).map(([product_id, price]) => ({ product_id, price })) });
+    setOpen(false); onSaved();
+  });
+  const list = (products || []).filter((p) => p.active || vals[p.id] != null);
+  const n = (c.prices || []).length;
+  return (
+    <div className="card stack">
+      <div className="item-head">
+        <h3>{t('💲 أسعار خاصة')}</h3>
+        <button className="btn" onClick={() => setOpen(!open)}>{open ? t('إغلاق') : n ? t('تعديل ({n})', { n }) : t('إضافة')}</button>
+      </div>
+      {!open && (n === 0 ? <p className="muted small">{t('يدفع الأسعار العادية. أضف سعرًا خاصًا لشركة أو مسجد أو عميل جملة.')}</p> : (
+        <div className="chips">
+          {c.prices.map((x) => { const p = (products || []).find((q) => q.id === x.product_id); return p && <span key={x.product_id} className="chip-l">{p.name}: <b>{sar(x.price)}</b> <s className="muted">{sar(p.unit_price)}</s></span>; })}
+        </div>
+      ))}
+      {open && (
+        <div className="stack">
+          {list.map((p) => (
+            <label key={p.id} className="price-row">
+              <ProductImg p={p} className="thumb" />
+              <span className="grow">{p.name}<span className="muted small"> · {t('العادي {v}', { v: sar(p.unit_price) })}</span></span>
+              <input type="number" min="0" step="0.01" inputMode="decimal" placeholder={String(p.unit_price)} value={vals[p.id] ?? ''}
+                onChange={(e) => setVals({ ...vals, [p.id]: e.target.value === '' ? undefined : e.target.value })} />
+            </label>
+          ))}
+          <ErrorBox error={error} />
+          <button className="btn primary" disabled={busy} onClick={() => save()}>{t('حفظ الأسعار')}</button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function CustomerDetail() {
   const { id } = useParams();
   const [c, reload, error] = useApi(`/customers/${id}`);
@@ -210,6 +258,11 @@ export function CustomerDetail() {
   const [delPay, , delErr] = useSubmit(async (pid) => {
     if (!window.confirm(t('حذف الدفعة؟'))) return;
     await api('DELETE', `/payments/${pid}`); reload();
+  });
+  const nav = useNavigate();
+  const [repeat, busyRep, repErr] = useSubmit(async () => {
+    const r = await api('POST', `/customers/${id}/repeat`, {});
+    nav(`/admin/orders/${r.id}`);
   });
   if (error) return <ErrorBox error={error} />;
   if (!c) return <Loading />;
@@ -225,6 +278,7 @@ export function CustomerDetail() {
       <div className="card">
         <div className="item-head"><h2>{c.name}</h2><span className="muted">{c.code} · {c.type === 'company' ? '🏢' : '🏠'} {t(TYPE_LABEL[c.type] || 'منزل')}</span></div>
         <p>{c.district || '—'} {c.address && `· ${c.address}`} · {c.phone || t('بدون جوال')}</p>
+        {c.driver_name && <p className="small">🚚 {t('السائق المعتاد: {n}', { n: c.driver_name })}</p>}
         <div className="stats">
           <div className="stat"><div className="stat-label">{t('المسحوبات')}</div><div className="stat-value">{sar(c.billed)}</div></div>
           <div className="stat"><div className="stat-label">{t('المدفوع')}</div><div className="stat-value">{sar(c.paid)}</div></div>
@@ -239,13 +293,16 @@ export function CustomerDetail() {
           {c.map_url && <a className="btn" href={c.map_url} target="_blank" rel="noreferrer">{t('📍 الموقع')}</a>}
         </div>
         <div className="actions">
-          <Link className="btn primary" to="/admin/orders/new">{t('+ طلب')}</Link>
+          <Link className="btn primary" to={`/admin/orders/new?customer=${c.id}`}>{t('+ طلب')}</Link>
+          {c.orders.length > 0 && <button className="btn" disabled={busyRep} onClick={() => repeat()}>{t('🔁 كرر آخر طلب')}</button>}
           <button className="btn" onClick={() => setMode(mode === 'pay' ? null : 'pay')}>{t('تسجيل دفعة')}</button>
           <button className="btn" onClick={() => setMode(mode === 'edit' ? null : 'edit')}>{t('تعديل')}</button>
         </div>
       </div>
       {mode === 'pay' && <PaymentForm customer={c} onSaved={() => { setMode(null); reload(); }} />}
       {mode === 'edit' && <CustomerForm initial={c} onSaved={() => { setMode(null); reload(); }} />}
+      <ErrorBox error={repErr} />
+      <CustomerPrices c={c} onSaved={reload} />
       <CustomerCoupons c={c} onChanged={reload} />
       <CustomerSubscriptions c={c} onChanged={reload} />
       <h3>{t('كشف الحساب')}</h3>

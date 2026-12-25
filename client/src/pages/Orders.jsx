@@ -4,6 +4,7 @@ import {
   api, useApi, useSubmit, sar, Loading, ErrorBox, Badge, statusLabel, statusTone, sourceLabel, todayRiyadh, telLink, waLink, slotLabel, Stars,
 } from '../lib.jsx';
 import { OrderTags } from './Driver.jsx';
+import { ProductTiles } from '../tiles.jsx';
 import { translate as t } from '../i18n.jsx';
 import DeliverForm from './DeliverForm.jsx';
 
@@ -28,23 +29,75 @@ export function OrdersList() {
   const [params, setParams] = useSearchParams();
   const status = params.get('status') ?? 'open';
   const date = params.get('date') || '';
-  const qs = new URLSearchParams({ ...(status && { status }), ...(date && { date }) }).toString();
-  const [orders, , error] = useApi(`/orders?${qs}`);
+  const driver = params.get('driver_id') || '';
+  const qs = new URLSearchParams({ ...(status && { status }), ...(date && { date }), ...(driver && { driver_id: driver }) }).toString();
+  const [orders, reload, error] = useApi(`/orders?${qs}`);
+  const [drivers] = useApi('/drivers');
+  const [sel, setSel] = useState(new Set());
+  const [to, setTo] = useState('');
+  const toggle = (oid) => { const n = new Set(sel); if (n.has(oid)) n.delete(oid); else n.add(oid); setSel(n); };
+  const selectable = (orders || []).filter((o) => o.status === 'new' || o.status === 'assigned');
+  const [assign, busyA, errA] = useSubmit(async (driverId) => {
+    await api('POST', '/orders/assign', { ids: [...sel], driver_id: driverId || null });
+    setSel(new Set()); reload();
+  });
+  const [auto, busyAuto, errAuto] = useSubmit(async () => {
+    const r = await api('POST', '/orders/auto-assign');
+    window.alert(t('أُسند {n} طلب تلقائيًا · بقي {m} بدون سائق', { n: r.assigned, m: r.left }));
+    reload();
+  });
+  const unassigned = (orders || []).filter((o) => o.status === 'new').length;
   const setP = (k, v) => { const p = new URLSearchParams(params); if (v) p.set(k, v); else p.delete(k); if (k === 'status' && !v) p.set('status', ''); setParams(p); };
   return (
     <div className="stack">
       <div className="actions">
         <Link className="btn primary" to="/admin/orders/new">{t('+ طلب جديد')}</Link>
+        <Link className="btn" to="/admin/quick">⚡ {t('بيع سريع')}</Link>
+        {status === 'open' && unassigned > 0 && <button className="btn" disabled={busyAuto} onClick={() => auto()}>🪄 {t('إسناد تلقائي ({n})', { n: unassigned })}</button>}
       </div>
+      <ErrorBox error={errAuto} />
       <div className="seg">
         {[['open', t('مفتوحة')], ['delivered', t('مُسلَّمة')], ['cancelled', t('ملغاة')], ['', t('الكل')]].map(([v, l]) => (
           <button key={v} className={status === v ? 'on' : ''} onClick={() => setP('status', v)}>{l}</button>
         ))}
       </div>
-      <label className="inline"><span>{t('التاريخ')}</span><input type="date" value={date} onChange={(e) => setP('date', e.target.value)} /></label>
+      <div className="filters">
+        <label><span>{t('التاريخ')}</span><input type="date" value={date} onChange={(e) => setP('date', e.target.value)} /></label>
+        <label><span>{t('السائق')}</span>
+          <select value={driver} onChange={(e) => setP('driver_id', e.target.value)}>
+            <option value="">{t('الكل')}</option>
+            {(drivers || []).map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+          </select>
+        </label>
+      </div>
       <ErrorBox error={error} />
       {!orders ? <Loading /> : orders.length === 0 ? <p className="muted">{t('لا توجد طلبات')}</p> : (
-        <div className="list">{orders.map((o) => <OrderRow key={o.id} o={o} to={`/admin/orders/${o.id}`} />)}</div>
+        <>
+          {selectable.length > 1 && (
+            <label className="check small"><input type="checkbox" checked={sel.size === selectable.length} onChange={(e) => setSel(new Set(e.target.checked ? selectable.map((o) => o.id) : []))} /> {t('تحديد الكل ({n})', { n: selectable.length })}</label>
+          )}
+          <div className="list">
+            {orders.map((o) => (
+              <div key={o.id} className={`selrow ${sel.has(o.id) ? 'on' : ''}`}>
+                {(o.status === 'new' || o.status === 'assigned') && <input type="checkbox" aria-label={o.number} checked={sel.has(o.id)} onChange={() => toggle(o.id)} />}
+                <OrderRow o={o} to={`/admin/orders/${o.id}`} />
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+      {sel.size > 0 && (
+        <div className="bulkbar">
+          <b>{t('{n} محدد', { n: sel.size })}</b>
+          <select value={to} onChange={(e) => setTo(e.target.value)} aria-label={t('السائق')}>
+            <option value="">{t('اختر السائق')}</option>
+            {(drivers || []).map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+          </select>
+          <button className="btn primary small" disabled={busyA || !to} onClick={() => assign(to)}>{t('إسناد')}</button>
+          <button className="btn small" disabled={busyA} onClick={() => assign(null)}>{t('إلغاء الإسناد')}</button>
+          <button className="link" onClick={() => setSel(new Set())}>{t('إلغاء')}</button>
+          <ErrorBox error={errA} />
+        </div>
       )}
     </div>
   );
@@ -86,6 +139,7 @@ export function CustomerPicker({ value, onChange }) {
 
 export function NewOrder() {
   const nav = useNavigate();
+  const [params] = useSearchParams();
   const [products] = useApi('/products');
   const [drivers] = useApi('/drivers');
   const [customer, setCustomer] = useState(null);
@@ -94,7 +148,13 @@ export function NewOrder() {
   const [lines, setLines] = useState({});
   const [f, setF] = useState({ source: 'phone', driver_id: '', scheduled_for: todayRiyadh(), slot: '', notes: '' });
   const active = products?.filter((p) => p.active) || [];
-  const total = active.reduce((s, p) => s + (Number(lines[p.id]) || 0) * Number(p.unit_price), 0);
+  const preId = params.get('customer');
+  useEffect(() => {
+    if (preId) api('GET', `/customers/${preId}`).then(setCustomer).catch(() => {});
+  }, [preId]);
+  const prices = new Map((!isNew && customer?.prices ? customer.prices : []).map((x) => [x.product_id, x.price]));
+  const total = active.reduce((s, p) => s + (Number(lines[p.id]) || 0) * Number(prices.get(p.id) ?? p.unit_price), 0);
+  const usual = drivers?.find((d) => d.id === customer?.driver_id)?.name || customer?.driver_name;
 
   const [submit, busy, error] = useSubmit(async (e) => {
     e.preventDefault();
@@ -123,12 +183,7 @@ export function NewOrder() {
         ) : <CustomerPicker value={customer} onChange={setCustomer} />}
       </div>
       <div className="card form">
-        {active.map((p) => (
-          <label key={p.id} className="inline">
-            <span>{p.name} <span className="muted small">{sar(p.unit_price)}</span></span>
-            <input type="number" min="0" placeholder="0" value={lines[p.id] || ''} onChange={(e) => setLines({ ...lines, [p.id]: e.target.value })} />
-          </label>
-        ))}
+        <ProductTiles products={active} lines={lines} setLines={setLines} prices={prices} />
         <p className="total">{t('الإجمالي: {v}', { v: sar(total) })}</p>
       </div>
       <div className="card form">
@@ -139,7 +194,7 @@ export function NewOrder() {
         </label>
         <label>{t('السائق')}
           <select value={f.driver_id} onChange={(e) => setF({ ...f, driver_id: e.target.value })}>
-            <option value="">{t('— لاحقًا —')}</option>
+            <option value="">{!isNew && usual ? t('تلقائي: {n}', { n: usual }) : t('— لاحقًا —')}</option>
             {drivers?.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
           </select>
         </label>
