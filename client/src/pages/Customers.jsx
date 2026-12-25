@@ -126,7 +126,7 @@ function CustomerTable() {
                 {rows.map((c) => (
                   <tr key={c.id} className={`xl-row xl-${c.balance > 0 ? c.level : 'none'}`} onClick={() => nav(`/admin/customers/${c.id}`)}>
                     <td className="xl-in">{c.code}</td>
-                    <td className="xl-in"><strong>{c.name}</strong></td>
+                    <td className="xl-in"><strong>{c.name}</strong>{c.sample && <span className="sample-tag">{t('تجريبي')}</span>}</td>
                     <td className="xl-in">{c.type === 'company' ? '🏢' : '🏠'} {t(TYPE_LABEL[c.type])}</td>
                     <td className="xl-in" dir="ltr">{c.phone || ''}</td>
                     <td className="xl-in">{c.district || ''}</td>
@@ -276,7 +276,7 @@ export function CustomerDetail() {
   return (
     <div className="stack">
       <div className="card">
-        <div className="item-head"><h2>{c.name}</h2><span className="muted">{c.code} · {c.type === 'company' ? '🏢' : '🏠'} {t(TYPE_LABEL[c.type] || 'منزل')}</span></div>
+        <div className="item-head"><h2>{c.name}{c.sample && <span className="sample-tag">{t('تجريبي')}</span>}</h2><span className="muted">{c.code} · {c.type === 'company' ? '🏢' : '🏠'} {t(TYPE_LABEL[c.type] || 'منزل')}</span></div>
         <p>{c.district || '—'} {c.address && `· ${c.address}`} · {c.phone || t('بدون جوال')}</p>
         {c.driver_name && <p className="small">🚚 {t('السائق المعتاد: {n}', { n: c.driver_name })}</p>}
         <div className="stats">

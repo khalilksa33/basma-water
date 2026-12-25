@@ -548,6 +548,18 @@ const EN = {
   'اختر طلبًا واحدًا على الأقل': 'Choose at least one order',
   'المحمّل': 'Loaded',
   'المرتجع': 'Returned',
+  // sample data, sign-in links
+  'مسح كل البيانات التجريبية؟ بياناتك الحقيقية لن تتأثر.': 'Clear all sample data? Your real data will not be affected.',
+  'البيانات التجريبية ظاهرة ({n} سجل) — مُعلّمة بكلمة «تجريبي».': 'Sample data is showing ({n} records) — marked "Sample".',
+  'جارٍ المسح…': 'Clearing…',
+  'مسح البيانات التجريبية': 'Clear sample data',
+  'جرّب كل الأقسام ببيانات تجريبية: عملاء وسائقون وطلبات وكوبونات واشتراكات وحمولات. تُمسح بضغطة.': 'Try every section with sample data: customers, drivers, orders, coupons, subscriptions and van loads. One tap clears it.',
+  'تحميل بيانات تجريبية': 'Load sample data',
+  '← الصفحة الرئيسية': '← Home page',
+  'لوحة التحكم': 'Dashboard',
+  'تجريبي': 'Sample',
+  'البيانات التجريبية محمّلة مسبقًا — امسحها أولًا': 'Sample data is already loaded — clear it first',
+  'تعذّر إيجاد أرقام جوال تجريبية': 'Could not find free sample phone numbers',
   // field names used inside server messages
   'المرجع': 'Reference', 'الفوارغ': 'Empties', 'اسم الصنف': 'Product name', 'اسم العميل': 'Customer name',
   'ملاحظة': 'Note', 'id': 'ID',

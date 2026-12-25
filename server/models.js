@@ -1,6 +1,9 @@
 import mongoose from 'mongoose';
 
 const { Schema, model } = mongoose;
+
+// Every collection can hold sample (demo) records; "Clear sample data" deletes exactly these.
+mongoose.plugin((schema) => { schema.add({ sample: { type: Boolean, index: true, sparse: true } }); });
 const ObjectId = Schema.Types.ObjectId;
 const money = { type: Number, default: 0 };
 

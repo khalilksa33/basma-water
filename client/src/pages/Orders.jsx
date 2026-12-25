@@ -12,7 +12,7 @@ export function OrderRow({ o, to }) {
   return (
     <Link to={to} className="item">
       <div>
-        <strong>{o.customer_name}</strong> <span className="muted small">{o.district}</span>
+        <strong>{o.customer_name}</strong>{o.sample && <span className="sample-tag">{t('تجريبي')}</span>} <span className="muted small">{o.district}</span>
         <div className="muted small">{o.number} · {o.items?.map((i) => `${i.qty} ${i.name}`).join('، ')}</div>
         <OrderTags o={o} />
       </div>

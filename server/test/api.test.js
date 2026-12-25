@@ -402,6 +402,29 @@ test('many products, drivers and customers: special prices, usual driver, bulk/a
   assert.equal((await d('PUT', '/api/van', { driver_id: ids.driver, items: [] })).status, 403);
 });
 
+test('sample data fills every section and clears without touching real records', { skip }, async () => {
+  const a = client();
+  await a('POST', '/api/auth/login', { phone: '0500000001', password: 'admin-pass' });
+  const before = { customers: (await a('GET', '/api/customers')).data.length, products: (await a('GET', '/api/products')).data.length };
+  const load = await a('POST', '/api/admin/sample');
+  assert.equal(load.status, 201, JSON.stringify(load.data));
+  assert.ok(load.data.counts.Customer >= 10 && load.data.counts.Order >= 20 && load.data.counts.User === 2, JSON.stringify(load.data.counts));
+  assert.equal((await a('POST', '/api/admin/sample')).status, 409);
+  const custs = (await a('GET', '/api/customers')).data;
+  assert.ok(custs.length >= before.customers + 10);
+  const open = (await a('GET', '/api/orders?status=open')).data;
+  assert.ok(open.some((o) => o.sample && o.deliver_to));
+  assert.ok((await a('GET', '/api/van')).data.length >= 2);
+  assert.ok((await a('GET', '/api/dashboard')).data.month.sales > 0);
+  const clr = await a('DELETE', '/api/admin/sample');
+  assert.equal(clr.status, 200, JSON.stringify(clr.data));
+  const after = await a('GET', '/api/admin/sample');
+  assert.equal(after.data.loaded, false, JSON.stringify(after.data));
+  assert.equal((await a('GET', '/api/customers')).data.length, before.customers);
+  assert.equal((await a('GET', '/api/products')).data.length, before.products);
+  assert.ok(!(await a('GET', '/api/orders?status=')).data.some((o) => o.sample));
+});
+
 test('first-run setup: needs the code, creates up to 5 users with an admin first, then locks', { skip }, async () => {
   const code = 'TEST-SETUP-CODE';
   process.env.SETUP_CODE_SHA256 = (await import('node:crypto')).createHash('sha256').update(code).digest('hex');

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { api, sar, useApi, useSubmit, ErrorBox, statusLabel, Badge, statusTone, slotLabel, payLabel, Stars, todayRiyadh } from '../lib.jsx';
+import { useAuth, api, sar, useApi, useSubmit, ErrorBox, statusLabel, Badge, statusTone, slotLabel, payLabel, Stars, todayRiyadh } from '../lib.jsx';
 import { translate as t, LangToggle, currentLang } from '../i18n.jsx';
 import { bundleName, freqLabel } from './Plans.jsx';
 import { ProductImg, Gallon, Bottle, Carton, Icons } from '../art.jsx';
@@ -133,6 +133,7 @@ function Track() {
 }
 
 function SiteNav({ offers }) {
+  const { user } = useAuth() || {};
   const [open, setOpen] = useState(false);
   const links = [['#products', 'المنتجات', 'drop'], ...(offers ? [['#offers', 'العروض', 'ticket']] : []), ['#how', 'كيف نخدمك', 'info'], ['#track', 'تتبّع الطلب', 'search'], ['#faq', 'الأسئلة', 'help'], ['#contact', 'تواصل معنا', 'phone']];
   useEffect(() => {
@@ -146,7 +147,8 @@ function SiteNav({ offers }) {
         <a href="#top" className="logo"><span className="logo-drop"><Icons.drop /></span><span>{t('بسمة')}<small>{t('للمياه')}</small></span></a>
         <nav className="site-links" onClick={() => setOpen(false)}>
           {links.map(([h, l, ic]) => { const Ic = Icons[ic]; return <a key={h} href={h}><Ic /><span>{t(l)}</span></a>; })}
-          <Link to="/login" className="staff"><Icons.login /><span>{t('دخول الموظفين')}</span></Link>
+          {user ? <Link to={user.role === 'admin' ? '/admin' : '/driver'} className="staff"><Icons.dashboard /><span>{t('لوحة التحكم')}</span></Link>
+            : <Link to="/login" className="staff"><Icons.login /><span>{t('دخول الموظفين')}</span></Link>}
         </nav>
         <div className="site-nav-end">
           <LangToggle />
@@ -158,6 +160,11 @@ function SiteNav({ offers }) {
       </div>
     </header>
   );
+}
+
+function StaffLink() {
+  const { user } = useAuth() || {};
+  return user ? <Link to={user.role === 'admin' ? '/admin' : '/driver'}>{t('لوحة التحكم')}</Link> : <Link to="/login">{t('دخول الموظفين')}</Link>;
 }
 
 export default function PublicOrder() {
@@ -459,7 +466,7 @@ export default function PublicOrder() {
       <footer className="site-foot">
         <div className="wrap foot-in">
           <div><b>💧 {t('مياه بسمة')}</b><p>{t('مياه نقية بتوصيل سريع واشتراكات مريحة لجميع أنحاء الرياض.')}</p></div>
-          <div className="foot-links"><a href="#products">{t('المنتجات')}</a><a href="#track">{t('تتبّع الطلب')}</a><a href="#faq">{t('أسئلة شائعة')}</a><Link to="/login">{t('دخول الموظفين')}</Link></div>
+          <div className="foot-links"><a href="#products">{t('المنتجات')}</a><a href="#track">{t('تتبّع الطلب')}</a><a href="#faq">{t('أسئلة شائعة')}</a><StaffLink /></div>
         </div>
         <p className="center small">© {new Date().getFullYear()} {t('مياه بسمة')}</p>
       </footer>

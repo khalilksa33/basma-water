@@ -484,3 +484,9 @@ h1, h2, h3, p, strong, b, td, th, .item, .stat-value, .tile-name { overflow-wrap
   table.xl-table.rtbl td:last-child { justify-content: flex-end; }
 }
 @media (max-width: 640px) { table.xl-table.rtbl .xl-row td::before { color: inherit; opacity: .78; } }
+
+/* sample data */
+.sample-bar { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; background: #f1f5f9; border: 1px dashed #94a3b8; border-radius: 12px; padding: .7rem .9rem; font-size: .92rem; }
+.sample-bar > span { flex: 1 1 220px; }
+.sample-bar.on { background: #fffbeb; border-color: #f59e0b; }
+.sample-tag { display: inline-block; margin-inline-start: .35rem; font-size: .7rem; font-weight: 600; padding: .05rem .45rem; border-radius: 999px; background: #fef3c7; color: #92400e; vertical-align: middle; }

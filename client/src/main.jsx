@@ -19,8 +19,9 @@ import { Icons } from './art.jsx';
 
 function RequireRole({ role }) {
   const { user } = useAuth();
+  const loc = useLocation();
   if (user === undefined) return <Loading />;
-  if (!user) return <Navigate to="/login" replace />;
+  if (!user) return <Navigate to="/login" replace state={{ from: loc.pathname + loc.search }} />;
   if (role === 'admin' && user.role !== 'admin') return <Navigate to="/driver" replace />;
   return <Outlet />;
 }
@@ -50,7 +51,8 @@ function Shell({ links }) {
   useResponsiveTables();
   const { user, setUser } = useAuth();
   const nav = useNavigate();
-  const logout = async () => { await api('POST', '/auth/logout'); setUser(null); nav('/login'); };
+  // signing out goes to the public home page
+  const logout = async () => { try { await api('POST', '/auth/logout'); } finally { setUser(null); nav('/', { replace: true }); } };
   const [open, setOpen] = useState(false);
   const loc = useLocation();
   useEffect(() => { setOpen(false); }, [loc.pathname]);

@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import express from 'express';
 import rateLimit from 'express-rate-limit';
 import mongoose from 'mongoose';
+import { loadSample, clearSample, sampleStatus } from './sample.js';
 import { ah, HttpError, int, num, str, ymd, now, today, round2, normPhone } from './util.js';
 import { requireUser, requireAdmin, setSession, clearSession, hashPassword, checkPassword } from './auth.js';
 import {
@@ -32,7 +33,7 @@ const customerOut = (c) => ({
   id: String(c._id), code: c.code, name: c.name, type: c.type || 'home', phone: c.phone || null, district: c.district || null,
   address: c.address || null, map_url: c.map_url || null, empties_held: c.empties_held || 0,
   coupons: c.coupons || 0, notes: c.notes || null, created_at: c.created_at,
-  driver_id: c.driver ? String(c.driver._id || c.driver) : null, driver_name: c.driver?.name || null,
+  driver_id: c.driver ? String(c.driver._id || c.driver) : null, driver_name: c.driver?.name || null, sample: !!c.sample,
   prices: (c.prices || []).filter((x) => x.product).map((x) => ({ product_id: String(x.product), price: x.price })),
 });
 
@@ -67,7 +68,7 @@ function orderOut(o) {
     coupons_used: o.coupons_used || 0, subscription_id: o.subscription ? String(o.subscription) : null,
     bundle_request: o.bundle_request && o.bundle_request._id ? bundleOut(o.bundle_request) : null,
     customer_coupons: c?.coupons ?? null,
-    slot: o.slot || null, pay_with: o.pay_with || null,
+    slot: o.slot || null, pay_with: o.pay_with || null, sample: !!o.sample,
     deliver_to: o.deliver_to?.kind ? { kind: o.deliver_to.kind, name: o.deliver_to.name, district: o.deliver_to.district || null, map_url: o.deliver_to.map_url || null } : null,
     assigned_at: o.assigned_at || null, departed_at: o.departed_at || null,
     rating: o.rating?.stars ? { stars: o.rating.stars, comment: o.rating.comment || null, at: o.rating.at } : null,
@@ -1197,6 +1198,11 @@ export function apiRouter() {
       .map((x) => ({ ...x, gross: round2(x.sales - x.cost), net: round2(x.sales - x.cost - x.expenses) }));
     res.json({ month, rows });
   }));
+
+  // ---------- sample (demo) data ----------
+  r.get('/admin/sample', requireAdmin, ah(async (_req, res) => res.json(await sampleStatus())));
+  r.post('/admin/sample', requireAdmin, ah(async (req, res) => res.status(201).json(await loadSample(req.user))));
+  r.delete('/admin/sample', requireAdmin, ah(async (_req, res) => res.json(await clearSample())));
 
   // ---------- Excel import (JSON from tools/extract_excel.py) ----------
   r.post('/admin/import', requireAdmin, express.json({ limit: '5mb' }), ah(async (req, res) => {

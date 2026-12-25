@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom';
-import { useApi, sar, fmt, Loading, ErrorBox, Badge, levelTone, levelLabel } from '../lib.jsx';
+import { api, useApi, useSubmit, sar, fmt, Loading, ErrorBox, Badge, levelTone, levelLabel } from '../lib.jsx';
 import { translate as t } from '../i18n.jsx';
 
 function Stat({ label, value, to, tone }) {
@@ -7,13 +7,39 @@ function Stat({ label, value, to, tone }) {
   return to ? <Link to={to} className="stat">{body}</Link> : <div className="stat">{body}</div>;
 }
 
+function SampleData({ onChanged }) {
+  const [st, reload] = useApi('/admin/sample');
+  const [load, busy, error] = useSubmit(async () => {
+    await api('POST', '/admin/sample'); reload(); onChanged();
+  });
+  const [clear, busy2, error2] = useSubmit(async () => {
+    if (!window.confirm(t('مسح كل البيانات التجريبية؟ بياناتك الحقيقية لن تتأثر.'))) return;
+    await api('DELETE', '/admin/sample'); reload(); onChanged();
+  });
+  if (!st) return null;
+  return st.loaded ? (
+    <div className="sample-bar on">
+      <span>🧪 {t('البيانات التجريبية ظاهرة ({n} سجل) — مُعلّمة بكلمة «تجريبي».', { n: st.total })}</span>
+      <button className="btn small" disabled={busy2} onClick={() => clear()}>{busy2 ? t('جارٍ المسح…') : t('مسح البيانات التجريبية')}</button>
+      <ErrorBox error={error2} />
+    </div>
+  ) : (
+    <div className="sample-bar">
+      <span>🧪 {t('جرّب كل الأقسام ببيانات تجريبية: عملاء وسائقون وطلبات وكوبونات واشتراكات وحمولات. تُمسح بضغطة.')}</span>
+      <button className="btn small" disabled={busy} onClick={() => load()}>{busy ? t('جارٍ التحميل…') : t('تحميل بيانات تجريبية')}</button>
+      <ErrorBox error={error} />
+    </div>
+  );
+}
+
 export default function Dashboard() {
-  const [d, , error] = useApi('/dashboard');
+  const [d, reloadD, error] = useApi('/dashboard');
   if (error) return <ErrorBox error={error} />;
   if (!d) return <Loading />;
   const open = (d.open_orders.new || 0) + (d.open_orders.assigned || 0);
   return (
     <div className="stack">
+      <SampleData onChanged={reloadD} />
       <div className="actions">
         <Link className="btn primary" to="/admin/orders/new">{t('+ طلب جديد')}</Link>
         <Link className="btn" to="/admin/orders?status=open">{t('طلبات مفتوحة ({n})', { n: open })}</Link>
